@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 纯领域逻辑,零平台依赖;不引用任何 OS API(见 ADR 0003) -->
+  </PropertyGroup>
+
+</Project>
