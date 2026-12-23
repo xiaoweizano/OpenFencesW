@@ -26,6 +26,8 @@ internal static class NativeMethods
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_RBUTTONUP = 0x0205;
     public const uint WM_APP = 0x8000;
+    public const uint WM_QUIT = 0x0012;
+    public const uint PM_REMOVE = 0x0001;
 
     public const uint TPM_RETURNCMD = 0x0100;
     public const uint TPM_RIGHTBUTTON = 0x0002;
@@ -215,6 +217,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern void PostQuitMessage(int nExitCode);
+
+    [DllImport("user32.dll")]
+    public static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    public static extern bool WaitMessage();
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MSG

@@ -37,6 +37,11 @@ internal static class Program
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         System.Windows.Forms.Application.EnableVisualStyles();
 
+        // 全局异常防线:任何线程的未处理异常都不允许裸崩——
+        // 裸崩 = 托盘消失用户无法退出 + DWM 残影(孤儿窗口观感)
+        System.Windows.Forms.Application.ThreadException += (_, e) => HandleFatal(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => HandleFatal(e.ExceptionObject as Exception);
+
         _settings = SettingsStore.Load();
         Fences.AddRange(Store.Load());
 
@@ -313,19 +318,67 @@ internal static class Program
 
     private static void OnExit()
     {
+        if (_exiting)
+            return;
         _exiting = true;
 
-        // 退出前必须恢复图标,否则它们留在屏幕外,重启后也看不见
-        if (_iconsHidden && _icons is not null && _savedPositions is not null)
+        // 可靠退出:模态窗口(设置/输入框)打开时 PostQuitMessage 会被模态循环吞掉,
+        // 导致"点退出没反应"。所以保存现场后直接结束进程,不依赖消息循环。
+        TryRestoreHiddenIcons();
+        try
         {
-            foreach ((int index, Point position) in _savedPositions)
-                _icons.SetPosition(index, position);
-            _iconsHidden = false;
-            _savedPositions = null;
+            Store.Save(Fences);
+        }
+        catch (IOException)
+        {
         }
 
-        Store.Save(Fences);
-        BackdropWindow.QuitMessageLoop();
+        try
+        {
+            _tray?.Dispose();
+        }
+        catch
+        {
+        }
+
+        Environment.Exit(0);
+    }
+
+    /// <summary>崩溃兜底:尽力恢复现场后立刻退出,不留无法关闭的托盘与残影。</summary>
+    private static void HandleFatal(Exception? ex)
+    {
+        Console.WriteLine($"[fatal] {ex}");
+        TryRestoreHiddenIcons();
+        TryCleanup();
+        Environment.Exit(1);
+    }
+
+    private static void TryRestoreHiddenIcons()
+    {
+        try
+        {
+            if (_iconsHidden && _icons is not null && _savedPositions is not null)
+            {
+                foreach ((int index, Point position) in _savedPositions)
+                    _icons.SetPosition(index, position);
+            }
+        }
+        catch
+        {
+            // 崩溃兜底不再抛
+        }
+    }
+
+    private static void TryCleanup()
+    {
+        try
+        {
+            _tray?.Dispose();
+        }
+        catch
+        {
+            // 崩溃兜底不再抛
+        }
     }
 
     private static void OnDelete(FenceChromeWindow chrome)

@@ -72,12 +72,21 @@ public sealed class PromptWindow : IDisposable
             NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         NativeMethods.ShowWindow(prompt._hwnd, NativeMethods.SW_SHOWNA);
 
-        while (NativeMethods.GetMessageW(out NativeMethods.MSG msg, IntPtr.Zero, 0, 0))
+        while (!prompt._closed)
         {
+            // Peek 循环而非 GetMessage:不与主循环的退出机制(PostQuitMessage)耦合,
+            // 关闭输入框永远不会误吞或误发线程退出标志
+            if (!NativeMethods.PeekMessageW(out NativeMethods.MSG msg, IntPtr.Zero, 0, 0, NativeMethods.PM_REMOVE))
+            {
+                _ = NativeMethods.WaitMessage();
+                continue;
+            }
+
+            if (msg.message == NativeMethods.WM_QUIT)
+                break;
+
             _ = NativeMethods.TranslateMessage(ref msg);
             _ = NativeMethods.DispatchMessageW(ref msg);
-            if (prompt._closed)
-                break;
         }
 
         return prompt._result;
@@ -95,20 +104,17 @@ public sealed class PromptWindow : IDisposable
                     _ = NativeMethods.GetWindowTextW(_edit, buffer, buffer.Capacity);
                     _result = buffer.ToString();
                     _closed = true;
-                    NativeMethods.PostQuitMessage(0);
                 }
                 else if (id == IdCancel)
                 {
                     _result = null;
                     _closed = true;
-                    NativeMethods.PostQuitMessage(0);
                 }
                 break;
 
             case NativeMethods.WM_CLOSE:
                 _result = null;
                 _closed = true;
-                NativeMethods.PostQuitMessage(0);
                 break;
         }
 

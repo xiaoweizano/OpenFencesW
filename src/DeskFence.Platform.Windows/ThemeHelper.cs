@@ -46,8 +46,8 @@ public static class ThemeHelper
             {
                 FenceFill = Color.FromArgb(150, 250, 250, 252),
                 FenceBorder = Color.FromArgb(90, 255, 255, 255),
-                TitleBarFill = Color.FromArgb(185, 246, 246, 250),
-                TitleText = Color.FromArgb(230, 35, 35, 42),
+                TitleBarFill = Color.FromArgb(235, 234, 236, 242),
+                TitleText = Color.FromArgb(235, 30, 30, 38),
                 EdgeHandle = Color.FromArgb(70, 255, 255, 255),
             };
         }
