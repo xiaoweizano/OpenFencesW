@@ -63,6 +63,7 @@ internal static class Program
 
         _tray = new TrayIcon();
         _tray.NewFenceRequested += OnNewFence;
+        _tray.AutoOrganizeRequested += OnAutoOrganize;
         _tray.PauseToggled += OnPauseToggled;
         _tray.SettingsRequested += OnSettings;
         _tray.ExitRequested += OnExit;
@@ -148,7 +149,9 @@ internal static class Program
         RenderBackdrop();
     }
 
-    /// <summary>位置制核心循环:每个 Fence 收纳框内成员并压紧排列,只写有变化的图标位置。</summary>
+    /// <summary>
+    /// 位置制核心循环:每个 Fence 按「当前页显示 + 其余页屏外暂存」管理成员并压紧排列,只写有变化的位置。
+    /// </summary>
     private static void RearrangeAll()
     {
         if (_icons is null || _iconsHidden)
@@ -167,15 +170,39 @@ internal static class Program
                     : inside.OrderBy(i => i.Position.Y).ThenBy(i => i.Position.X))
                 .ToList();
 
-            Packing.Result result = Packing.Arrange(fence.Rect, _cell, members);
+            (_, _, int capacity) = Packing.CapacityOf(fence.Rect, _cell);
+            int totalPages = Math.Max(1, (members.Count + capacity - 1) / capacity);
+            fence.TotalPages = totalPages;
+            fence.CurrentPage = Math.Clamp(fence.CurrentPage, 0, totalPages - 1);
+
+            List<DesktopIcon> pageMembers = members
+                .Skip(fence.CurrentPage * capacity)
+                .Take(capacity)
+                .ToList();
+            HashSet<int> pageIndexes = pageMembers.Select(m => m.Index).ToHashSet();
+
+            Packing.Result result = Packing.Arrange(fence.Rect, _cell, pageMembers);
             foreach (Packing.Placement placement in result.Placements)
             {
-                DesktopIcon icon = members.Single(m => m.Index == placement.IconIndex);
+                DesktopIcon icon = pageMembers.Single(m => m.Index == placement.IconIndex);
                 if (icon.Position != placement.Position)
                     _icons.SetPosition(placement.IconIndex, placement.Position);
             }
+
+            // 其余页的成员暂存到屏外虚拟位置(翻页时再拉回,见 ADR 0002)
+            foreach (DesktopIcon icon in members)
+            {
+                if (!pageIndexes.Contains(icon.Index) && icon.Position != StashPoint)
+                    _icons.SetPosition(icon.Index, StashPoint);
+            }
         }
+
+        foreach (FenceChromeWindow chrome in Chrome.Values)
+            chrome.UpdatePageDisplay();
     }
+
+    /// <summary>非当前页成员的屏外暂存位置(与双击隐藏的 -32000 区分开)。</summary>
+    private static readonly Point StashPoint = new(-20000, -2000);
 
     private static void OnMoving(FenceChromeWindow chrome, int dx, int dy)
     {
@@ -220,19 +247,79 @@ internal static class Program
         RearrangeAll();
     }
 
-    private static void OnNewFence()
+    private static void OnAutoOrganize()
+    {
+        if (_icons is null || _iconsHidden)
+            return;
+
+        // 扫描两个桌面目录(用户桌面 + 公共桌面),构建「文件名 → 类别」映射
+        string userDesktop = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
+        string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+        IReadOnlyDictionary<string, IconCategory> map = AutoGroup.ScanDesktopFolders(userDesktop, commonDesktop);
+
+        // 每类一个栅栏(已有同名则复用),按需新建
+        Dictionary<IconCategory, Fence> targets = [];
+        foreach ((IconCategory category, string name) in new[]
+                 {
+                     (IconCategory.App, AutoGroup.AppsFenceName),
+                     (IconCategory.Folder, AutoGroup.FoldersFenceName),
+                     (IconCategory.File, AutoGroup.FilesFenceName),
+                 })
+        {
+            Fence? existing = Fences.FirstOrDefault(f => f.Name == name);
+            targets[category] = existing ?? CreateFence(name);
+        }
+
+        // 游离图标按类别放进目标栅栏矩形内,交给重排引擎压紧分页
+        DesktopIcon[] icons = _icons.GetAll();
+        int moved = 0;
+        foreach (DesktopIcon icon in icons)
+        {
+            if (Fences.Any(f => f.Rect.Contains(icon.Position)))
+                continue; // 已收纳的不动
+
+            IconCategory? category = AutoGroup.CategoryFor(icon.Label, map);
+            if (category is null)
+                continue; // 无法识别的标签保持游离
+
+            Fence target = targets[category.Value];
+            _icons.SetPosition(icon.Index, new Point(
+                target.Rect.X + Packing.DefaultPadding,
+                target.Rect.Y + Packing.DefaultPadding + Packing.DefaultTitleBarHeight));
+            moved++;
+        }
+
+        if (moved > 0)
+        {
+            Store.Save(Fences);
+            RenderBackdrop();
+            RearrangeAll();
+        }
+
+        Console.WriteLine($"[一键整理] 已分类 {moved} 个游离图标(应用/文件夹/文件)");
+    }
+
+    /// <summary>创建并挂载一个新栅栏,位置自动避开现有栅栏。</summary>
+    private static Fence CreateFence(string name)
     {
         var fence = new Fence
         {
             Id = Guid.NewGuid(),
-            Name = $"栅栏 {Fences.Count + 1}",
+            Name = name,
             Rect = FindNewFenceRect(),
         };
         Fences.Add(fence);
         CreateChrome(fence);
+        return fence;
+    }
+
+    private static void OnNewFence()
+    {
+        Fence fence = CreateFence($"栅栏 {Fences.Count + 1}");
         RenderBackdrop();
         Store.Save(Fences);
-        AcquireIcons(fence);
+        RearrangeAll(); // 框内图标立即收纳压紧分页(位置制:落进矩形即成员)
     }
 
     private static void OnPauseToggled()
@@ -400,8 +487,16 @@ internal static class Program
         chrome.ResizeCompleted += OnResizeCompleted;
         chrome.Renamed += (_, _) => Store.Save(Fences);
         chrome.SortModeToggled += OnSortModeToggled;
+        chrome.PageChangeRequested += OnPageChange;
         chrome.DeleteRequested += OnDelete;
         Chrome[fence.Id] = chrome;
+    }
+
+    private static void OnPageChange(FenceChromeWindow chrome, int delta)
+    {
+        Fence fence = chrome.FenceRef;
+        fence.CurrentPage = Math.Clamp(fence.CurrentPage + delta, 0, fence.TotalPages - 1);
+        RearrangeAll();
     }
 
     private static void OnSortModeToggled(FenceChromeWindow chrome)
@@ -438,41 +533,6 @@ internal static class Program
             _iconsHidden = false;
             _savedPositions = null;
             Console.WriteLine("[双击隐藏] 图标已恢复原位");
-        }
-    }
-
-    /// <summary>新建 Fence 时收纳框内图标;放不下的溢出图标让位推到最近空位。</summary>
-    private static void AcquireIcons(Fence fence)
-    {
-        if (_icons is null)
-            return;
-
-        DesktopIcon[] icons = _icons.GetAll();
-        List<DesktopIcon> members = icons
-            .Where(i => fence.Rect.Contains(i.Position))
-            .OrderBy(i => i.Position.Y)
-            .ThenBy(i => i.Position.X)
-            .ToList();
-
-        Packing.Result result = Packing.Arrange(fence.Rect, _cell, members);
-        foreach (Packing.Placement placement in result.Placements)
-        {
-            DesktopIcon icon = members.Single(m => m.Index == placement.IconIndex);
-            if (icon.Position != placement.Position)
-                _icons.SetPosition(placement.IconIndex, placement.Position);
-        }
-
-        // 溢出图标让位:每让出一个就更新本地快照,避免后续图标重复选中同一空位
-        var snapshot = icons.ToList();
-        foreach (int overflowIndex in result.OverflowIndices)
-        {
-            DesktopIcon icon = snapshot.Single(m => m.Index == overflowIndex);
-            Point? spot = FenceEngine.FindFreeSpot(snapshot, Fences, _cell, _screen, icon.Position);
-            if (spot is Point target)
-            {
-                _icons.SetPosition(overflowIndex, target);
-                snapshot[snapshot.IndexOf(icon)] = icon with { Position = target };
-            }
         }
     }
 

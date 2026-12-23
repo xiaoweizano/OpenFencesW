@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DeskFence.Core;
 
 /// <summary>Fence 内成员的排序方式。</summary>
@@ -20,4 +22,12 @@ public sealed class Fence
     public Rect Rect { get; set; }
 
     public FenceSortMode SortMode { get; set; } = FenceSortMode.EntryOrder;
+
+    /// <summary>当前显示页(0 起)。运行态,不持久化——重启回到第一页。</summary>
+    [JsonIgnore]
+    public int CurrentPage { get; set; }
+
+    /// <summary>总页数(由排列引擎根据成员数与容量计算)。运行态,不持久化。</summary>
+    [JsonIgnore]
+    public int TotalPages { get; set; } = 1;
 }

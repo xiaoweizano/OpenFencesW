@@ -21,9 +21,13 @@ public sealed class FenceChromeWindow : IDisposable
     private const int EdgeHitPx = 7;
     private const int CornerHitPx = 14;
 
+    /// <summary>标题条右侧的翻页指示器总宽度:[‹][1/2][›] 三段,每段宽。</summary>
+    private const int PagerSegmentPx = 30;
+    private const int PagerWidthPx = PagerSegmentPx * 3;
+
     private enum DragMode
     {
-        None, Move, N, S, E, W, NE, SE, SW, NW,
+        None, Move, N, S, E, W, NE, SE, SW, NW, PagePrev, PageNext,
     }
 
     /// <summary>拖动/缩放回调节流间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
@@ -83,6 +87,9 @@ public sealed class FenceChromeWindow : IDisposable
 
     public event Action<FenceChromeWindow>? DeleteRequested;
 
+    /// <summary>用户点击翻页箭头(delta:-1 上一页 / +1 下一页)。</summary>
+    public event Action<FenceChromeWindow, int>? PageChangeRequested;
+
     public FenceChromeWindow(Fence fence, AppTheme theme)
     {
         _fence = fence;
@@ -134,7 +141,18 @@ public sealed class FenceChromeWindow : IDisposable
         switch (msg)
         {
             case NativeMethods.WM_LBUTTONDOWN:
-                BeginInteraction(ZoneAt(ClientCoordinates(lParam)));
+                var hit = ZoneAt(ClientCoordinates(lParam));
+                if (hit == DragMode.PagePrev)
+                {
+                    PageChangeRequested?.Invoke(this, -1);
+                    break;
+                }
+                if (hit == DragMode.PageNext)
+                {
+                    PageChangeRequested?.Invoke(this, +1);
+                    break;
+                }
+                BeginInteraction(hit);
                 break;
 
             case NativeMethods.WM_MOUSEMOVE:
@@ -236,6 +254,16 @@ public sealed class FenceChromeWindow : IDisposable
 
         if (y < TitleBarHeight)
         {
+            // 翻页指示器热区(仅多页时出现):[‹][页码][›]
+            if (_fence.TotalPages > 1 && x >= w - PagerWidthPx)
+            {
+                if (x >= w - PagerSegmentPx)
+                    return DragMode.PageNext;
+                if (x < w - PagerSegmentPx * 2)
+                    return DragMode.PagePrev;
+                return DragMode.Move;
+            }
+
             if (x < CornerHitPx)
                 return DragMode.NW;
             if (x >= w - CornerHitPx)
@@ -279,10 +307,24 @@ public sealed class FenceChromeWindow : IDisposable
             DragMode.E or DragMode.W => NativeMethods.IDC_SIZEWE,
             DragMode.NW or DragMode.SE => NativeMethods.IDC_SIZENWSE,
             DragMode.NE or DragMode.SW => NativeMethods.IDC_SIZENESW,
+            DragMode.PagePrev or DragMode.PageNext => 32649 /* IDC_HAND */,
             _ => NativeMethods.IDC_ARROW,
         };
         _ = NativeMethods.SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)idc));
     }
+
+    /// <summary>成员数/页码变化后由 App 调用;页码文本变化才重绘。</summary>
+    public void UpdatePageDisplay()
+    {
+        string text = $"{_fence.CurrentPage + 1}/{_fence.TotalPages}";
+        if (text != _lastPageText)
+        {
+            _lastPageText = text;
+            Draw();
+        }
+    }
+
+    private string _lastPageText = string.Empty;
 
     private static NativeMethods.POINT ClientCoordinates(IntPtr lParam) => new()
     {
@@ -335,6 +377,18 @@ public sealed class FenceChromeWindow : IDisposable
             using (var textBrush = new SolidBrush(palette.TitleText))
             {
                 g.DrawString(_fence.Name, titleFont, textBrush, 10, 4);
+
+                // 翻页指示器:[‹] 1/2 [›](仅多页时)
+                if (_fence.TotalPages > 1)
+                {
+                    int w = _width;
+                    using var arrowFont = new Font("Segoe UI Symbol", 10f, FontStyle.Regular);
+                    g.DrawString("‹", arrowFont, textBrush, w - PagerWidthPx + 4, 2);
+                    g.DrawString("›", arrowFont, textBrush, w - PagerSegmentPx + 4, 2);
+                    var pageText = $"{_fence.CurrentPage + 1}/{_fence.TotalPages}";
+                    var size = g.MeasureString(pageText, titleFont);
+                    g.DrawString(pageText, titleFont, textBrush, w - PagerSegmentPx * 2 + (PagerSegmentPx - size.Width) / 2, 4);
+                }
             }
 
             // 四边把手线 + 四角把手块(其余区域保持 alpha=0 自动穿透)
