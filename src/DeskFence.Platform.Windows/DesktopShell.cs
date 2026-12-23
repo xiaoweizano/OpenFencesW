@@ -1,4 +1,5 @@
 using System.Text;
+using DeskFence.Core;
 
 namespace DeskFence.Platform.Windows;
 
@@ -18,6 +19,11 @@ public static class DesktopShell
 
     public static IntPtr FindProgman() =>
         NativeMethods.FindWindow(ProgmanClass, null);
+
+    /// <summary>主屏尺寸(像素)。MVP 阶段单屏假设,多显示器留待后续。</summary>
+    public static Size GetPrimaryScreenSize() => new(
+        NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSCREEN),
+        NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN));
 
     /// <summary>找到桌面图标列表(SysListView32)。Explorer 未就绪或正在重启时返回 IntPtr.Zero。</summary>
     public static IntPtr FindDesktopListView()

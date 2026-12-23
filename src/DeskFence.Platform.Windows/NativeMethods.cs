@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace DeskFence.Platform.Windows;
 
@@ -76,6 +77,8 @@ internal static class NativeMethods
     }
 
     public delegate bool WNDENUMPROC(IntPtr hWnd, IntPtr lParam);
+
+    public delegate IntPtr WNDPROC(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr FindWindow(string lpClassName, string? lpWindowName);

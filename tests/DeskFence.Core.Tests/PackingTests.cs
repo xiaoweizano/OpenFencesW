@@ -68,7 +68,7 @@ public class PackingTests
     public void Positions_are_inside_fence()
     {
         var fence = new Rect(500, 300, 500, 400);
-        var icons = Enumerable.Range(0, 6).Select(Icon).ToArray();
+        var icons = Enumerable.Range(0, 6).Select(i => Icon(i)).ToArray();
 
         var result = Packing.Arrange(fence, Cell, icons);
 

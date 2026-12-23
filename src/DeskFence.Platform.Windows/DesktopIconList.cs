@@ -33,7 +33,7 @@ public sealed class DesktopIconList : IDisposable
         NativeMethods.GetWindowThreadProcessId(listView, out uint pid);
         _process = NativeMethods.OpenProcess(
             NativeMethods.PROCESS_VM_OPERATION | NativeMethods.PROCESS_VM_READ | NativeMethods.PROCESS_VM_WRITE,
-            inheritHandle: false, pid);
+            bInheritHandle: false, pid);
         if (_process == IntPtr.Zero)
             throw new Win32Exception("无法打开 Explorer 进程(VirtualAllocEx 需要此句柄)。");
 

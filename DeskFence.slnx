@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DeskFence.App/DeskFence.App.csproj" />
+    <Project Path="src/DeskFence.Core/DeskFence.Core.csproj" />
+    <Project Path="src/DeskFence.Platform.Windows/DeskFence.Platform.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DeskFence.Core.Tests/DeskFence.Core.Tests.csproj" />
+  </Folder>
+</Solution>

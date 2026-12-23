@@ -24,14 +24,12 @@ internal static class Program
         Console.WriteLine($"图标网格单元:{cell.Width} x {cell.Height}");
 
         // 示例栅栏:屏幕中央 480x320
+        Size screen = DesktopShell.GetPrimaryScreenSize();
         var demoFence = new Fence
         {
             Id = Guid.NewGuid(),
             Name = "示例栅栏",
-            Rect = new Rect(
-                (NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSCREEN) - 480) / 2,
-                (NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN) - 320) / 2,
-                480, 320),
+            Rect = new Rect((screen.Width - 480) / 2, (screen.Height - 320) / 2, 480, 320),
         };
         backdrop.Render([demoFence]);
 

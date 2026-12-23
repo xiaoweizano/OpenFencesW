@@ -16,6 +16,10 @@ public sealed class BackdropWindow : IDisposable
     private const string ClassName = "DeskFenceBackdrop";
     private static bool _classRegistered;
 
+    /// <summary>静态字段持有委托,防止被 GC 回收后窗口过程失效。</summary>
+    private static readonly NativeMethods.WNDPROC WndProc =
+        (hWnd, msg, wParam, lParam) => NativeMethods.DefWindowProc(hWnd, msg, wParam, lParam);
+
     private readonly IntPtr _hwnd;
     private readonly int _width;
     private readonly int _height;
@@ -79,7 +83,7 @@ public sealed class BackdropWindow : IDisposable
         var wndClass = new NativeMethods.WNDCLASSEXW
         {
             cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.WNDCLASSEXW>(),
-            lpfnWndProc = NativeMethods.DefWindowProc,
+            lpfnWndProc = System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(WndProc),
             hInstance = NativeMethods.GetModuleHandleW(null),
             lpszClassName = ClassName,
         };
