@@ -46,12 +46,23 @@ public sealed class BackdropWindow : IDisposable
 
         const uint exStyle = NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT
                            | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
-        const uint style = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE;
 
-        IntPtr hwnd = NativeMethods.CreateWindowExW(exStyle, ClassName, null, style,
-            0, 0, width, height, parent, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+        // 先建顶层 WS_POPUP(不可见),再 SetParent 进 Explorer 的 WorkerW,最后改为 WS_CHILD——
+        // 跨进程 parent 下直接创建 WS_CHILD 会失败(error 2),这是壁纸类应用的标准做法。
+        IntPtr hwnd = NativeMethods.CreateWindowExW(exStyle, ClassName, null, NativeMethods.WS_POPUP,
+            0, 0, width, height, IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
         if (hwnd == IntPtr.Zero)
-            throw new Win32Exception("创建背景夹层窗口失败。");
+            throw new Win32Exception("创建背景窗口失败。");
+
+        if (NativeMethods.SetParent(hwnd, parent) == IntPtr.Zero)
+        {
+            _ = NativeMethods.DestroyWindow(hwnd);
+            throw new Win32Exception("把背景窗口挂入 WorkerW 夹层失败。");
+        }
+
+        _ = NativeMethods.SetWindowLongPtrW(hwnd, NativeMethods.GWL_STYLE,
+            (IntPtr)(NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE));
+        NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWNA);
 
         return new BackdropWindow(hwnd, width, height);
     }

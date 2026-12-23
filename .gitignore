@@ -5,3 +5,5 @@ obj/
 *.suo
 .idea/
 *.DotSettings.user
+.spike-output.log
+.tmp-*
