@@ -48,6 +48,9 @@ public sealed class DesktopIconList : IDisposable
         }
     }
 
+    /// <summary>底层 SysListView32 句柄,用于检测 Explorer 重启(句柄变化即需重建)。</summary>
+    public IntPtr ListViewHandle => _listView;
+
     public int Count =>
         (int)NativeMethods.SendMessage(_listView, NativeMethods.LVM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero);
 

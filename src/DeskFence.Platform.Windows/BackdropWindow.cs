@@ -136,7 +136,7 @@ public sealed class BackdropWindow : IDisposable
                         AlphaFormat = NativeMethods.AC_SRC_ALPHA,
                     };
 
-                    if (!NativeMethods.UpdateLayeredWindow(_hwnd, hdcScreen, ref dstPosition, ref size,
+                    if (!NativeMethods.UpdateLayeredWindow(_hwnd, hdcScreen, IntPtr.Zero, ref size,
                             hdcMem, ref srcPosition, 0, ref blend, NativeMethods.ULW_ALPHA))
                         throw new Win32Exception("UpdateLayeredWindow 失败。");
                 }
@@ -167,9 +167,7 @@ public sealed class BackdropWindow : IDisposable
 
         using var border = new Pen(Color.FromArgb(80, 255, 255, 255));
         g.DrawPath(border, path);
-
-        using var titleFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
-        g.DrawString(fence.Name, titleFont, Brushes.White, rect.X + 10, rect.Y + 5);
+        // 标题文字由 FenceChromeWindow 渲染,这里只画背景框,避免重影
     }
 
     private static GraphicsPath CreateRoundedRect(Rectangle rect, int radius)
