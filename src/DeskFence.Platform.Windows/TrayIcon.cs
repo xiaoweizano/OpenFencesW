@@ -14,6 +14,7 @@ public sealed class TrayIcon : IDisposable
 
     public event Action? NewFenceRequested;
     public event Action? PauseToggled;
+    public event Action? SettingsRequested;
     public event Action? ExitRequested;
 
     /// <summary>暂停状态;菜单打开时文本随之切换为"恢复"。</summary>
@@ -30,6 +31,7 @@ public sealed class TrayIcon : IDisposable
         _menu = new ContextMenuStrip();
         _ = _menu.Items.Add("新建栅栏", null, (_, _) => NewFenceRequested?.Invoke());
         _ = _menu.Items.Add("暂停", null, (_, _) => PauseToggled?.Invoke());
+        _ = _menu.Items.Add("设置", null, (_, _) => SettingsRequested?.Invoke());
         _ = _menu.Items.Add("退出", null, (_, _) => ExitRequested?.Invoke());
         _menu.Opening += (_, _) => _menu.Items[1].Text = Paused ? "恢复" : "暂停";
 

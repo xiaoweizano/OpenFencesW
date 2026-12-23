@@ -74,6 +74,15 @@ public sealed class BackdropWindow : IDisposable
         Draw();
     }
 
+    /// <summary>主题;变更后需重新 Render。</summary>
+    public AppTheme Theme
+    {
+        get => _theme;
+        set => _theme = value;
+    }
+
+    private AppTheme _theme = AppTheme.System;
+
     /// <summary>在调用线程上运行标准消息循环,直到宿主退出。</summary>
     public static void RunMessageLoop()
     {
@@ -107,12 +116,13 @@ public sealed class BackdropWindow : IDisposable
     private void Draw()
     {
         using var bitmap = new Bitmap(_width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var palette = ThemeHelper.GetPalette(Theme);
         using (var g = Graphics.FromImage(bitmap))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             foreach (Fence fence in _fences)
-                DrawOne(g, fence);
+                DrawOne(g, fence, palette);
         }
 
         IntPtr hdcScreen = NativeMethods.GetDC(IntPtr.Zero);
@@ -155,18 +165,17 @@ public sealed class BackdropWindow : IDisposable
         }
     }
 
-    private static void DrawOne(Graphics g, Fence fence)
+    private static void DrawOne(Graphics g, Fence fence, ThemeHelper.Palette palette)
     {
         var rect = new Rectangle(fence.Rect.X, fence.Rect.Y, fence.Rect.Width, fence.Rect.Height);
         using GraphicsPath path = CreateRoundedRect(rect, radius: 10);
 
-        // 现代感降级版亚克力:深色半透明 + 细高光边框。真正的模糊效果留待后续打磨。
-        using var fill = new SolidBrush(Color.FromArgb(115, 18, 18, 22));
+        // 现代感降级版亚克力:半透明面板 + 细高光边框,颜色随主题;标题文字由 FenceChromeWindow 渲染
+        using var fill = new SolidBrush(palette.FenceFill);
         g.FillPath(fill, path);
 
-        using var border = new Pen(Color.FromArgb(80, 255, 255, 255));
+        using var border = new Pen(palette.FenceBorder);
         g.DrawPath(border, path);
-        // 标题文字由 FenceChromeWindow 渲染,这里只画背景框,避免重影
     }
 
     private static GraphicsPath CreateRoundedRect(Rectangle rect, int radius)

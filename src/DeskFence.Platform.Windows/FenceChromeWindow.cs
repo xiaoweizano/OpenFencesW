@@ -8,37 +8,72 @@ using DeskFence.Core;
 namespace DeskFence.Platform.Windows;
 
 /// <summary>
-/// Fence 标题栏交互条:浮在图标之上的顶层分层窗口,覆盖 Fence 顶部条带。
-/// 承担所有 Fence 交互——按住拖动移动、右键菜单(重命名/删除)——背景框保持鼠标穿透不受影响。
+/// Fence 热点窗口:覆盖整个栅栏矩形,但只有"标题条 + 边缘把手"携带不透明像素——
+/// 其余区域 alpha=0,分层窗口自动鼠标穿透,不干扰图标交互。
+/// 标题条按住拖动 = 移动;四边四角拖拽 = 缩放;右键 = 菜单。
 /// </summary>
 public sealed class FenceChromeWindow : IDisposable
 {
     public const int TitleBarHeight = Packing.DefaultTitleBarHeight;
+    public const int MinWidth = 160;
+    public const int MinHeight = 100;
 
-    /// <summary>拖动节流:Moving 回调的最小间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
-    private static readonly TimeSpan MovingThrottle = TimeSpan.FromMilliseconds(30);
+    private const int EdgeHitPx = 7;
+    private const int CornerHitPx = 14;
+
+    private enum DragMode
+    {
+        None, Move, N, S, E, W, NE, SE, SW, NW,
+    }
+
+    /// <summary>拖动/缩放回调节流间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
+    private static readonly TimeSpan FeedbackThrottle = TimeSpan.FromMilliseconds(30);
 
     private readonly Fence _fence;
     private readonly IntPtr _hwnd;
     private readonly NativeMethods.WNDPROC _wndProc;
     private int _width;
+    private int _height;
     private bool _disposed;
 
-    private bool _dragging;
-    private NativeMethods.POINT _dragStartClient;
-    private long _lastMovingInvokeTicks;
+    private DragMode _mode = DragMode.None;
+    private DragMode _hoverZone = DragMode.None;
+    private NativeMethods.POINT _dragStartScreen;
+    private long _lastFeedbackTicks;
 
-    /// <summary>拖动前的 Fence 矩形,用于重叠回弹。</summary>
+    /// <summary>拖动/缩放前的 Fence 矩形,用于重叠回弹。</summary>
     public Rect DragStartRect { get; private set; }
 
     public Fence FenceRef => _fence;
-    public bool IsDragging => _dragging;
+    public bool IsDragging => _mode != DragMode.None;
+
+    /// <summary>主题;变更后立即重绘。</summary>
+    public AppTheme Theme
+    {
+        get => _theme;
+        set
+        {
+            if (_theme != value)
+            {
+                _theme = value;
+                Draw();
+            }
+        }
+    }
+
+    private AppTheme _theme = AppTheme.System;
 
     /// <summary>拖动中(累计像素增量,相对拖动起点)。节流后触发。</summary>
     public event Action<FenceChromeWindow, int, int>? Moving;
 
+    /// <summary>缩放中(候选矩形)。节流后触发。</summary>
+    public event Action<FenceChromeWindow, Rect>? Resizing;
+
     /// <summary>拖动结束(鼠标松开)。</summary>
     public event Action<FenceChromeWindow>? MoveCompleted;
+
+    /// <summary>缩放结束(鼠标松开)。</summary>
+    public event Action<FenceChromeWindow>? ResizeCompleted;
 
     /// <summary>用户在菜单里确认重命名,携带新名称。</summary>
     public event Action<FenceChromeWindow, string>? Renamed;
@@ -48,10 +83,12 @@ public sealed class FenceChromeWindow : IDisposable
 
     public event Action<FenceChromeWindow>? DeleteRequested;
 
-    public FenceChromeWindow(Fence fence)
+    public FenceChromeWindow(Fence fence, AppTheme theme)
     {
         _fence = fence;
+        _theme = theme;
         _width = fence.Rect.Width;
+        _height = fence.Rect.Height;
         DragStartRect = fence.Rect;
 
         string className = $"DeskFenceChrome-{Guid.NewGuid():N}";
@@ -70,22 +107,23 @@ public sealed class FenceChromeWindow : IDisposable
         const uint exStyle = NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TOOLWINDOW
                            | NativeMethods.WS_EX_NOACTIVATE;
         IntPtr hwnd = NativeMethods.CreateWindowExW(exStyle, className, null, NativeMethods.WS_POPUP,
-            fence.Rect.X, fence.Rect.Y, _width, TitleBarHeight,
+            fence.Rect.X, fence.Rect.Y, _width, _height,
             IntPtr.Zero, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
         if (hwnd == IntPtr.Zero)
-            throw new Win32Exception("创建标题栏窗口失败。");
+            throw new Win32Exception("创建栅栏热点窗口失败。");
         _hwnd = hwnd;
 
         Draw();
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOWNA);
     }
 
-    /// <summary>同步标题栏位置与宽度到 Fence 新矩形,并按需重绘。</summary>
+    /// <summary>同步热点窗口位置与尺寸到 Fence 新矩形,并按需重绘。</summary>
     public void MoveTo(Rect rect)
     {
-        bool sizeChanged = rect.Width != _width;
+        bool sizeChanged = rect.Width != _width || rect.Height != _height;
         _width = rect.Width;
-        _ = NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, rect.X, rect.Y, rect.Width, TitleBarHeight,
+        _height = rect.Height;
+        _ = NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, rect.X, rect.Y, rect.Width, rect.Height,
             NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         if (sizeChanged)
             Draw();
@@ -96,39 +134,161 @@ public sealed class FenceChromeWindow : IDisposable
         switch (msg)
         {
             case NativeMethods.WM_LBUTTONDOWN:
-                _dragging = true;
-                DragStartRect = _fence.Rect;
-                _dragStartClient = Coordinates(lParam);
-                _lastMovingInvokeTicks = 0;
-                _ = NativeMethods.SetCapture(_hwnd);
+                BeginInteraction(ZoneAt(ClientCoordinates(lParam)));
                 break;
 
-            case NativeMethods.WM_MOUSEMOVE when _dragging:
-                var now = _dragStartClient;
-                var pt = Coordinates(lParam);
-                int dx = pt.X - now.X;
-                int dy = pt.Y - now.Y;
-                long ticks = Environment.TickCount64;
-                if (ticks - _lastMovingInvokeTicks >= MovingThrottle.TotalMilliseconds)
-                {
-                    _lastMovingInvokeTicks = ticks;
-                    Moving?.Invoke(this, dx, dy);
-                }
+            case NativeMethods.WM_MOUSEMOVE:
+                UpdateHoverZone();
+                if (_mode != DragMode.None)
+                    ContinueInteraction();
                 break;
 
-            case NativeMethods.WM_LBUTTONUP when _dragging:
-                _dragging = false;
-                _ = NativeMethods.ReleaseCapture(_hwnd);
-                MoveCompleted?.Invoke(this);
+            case NativeMethods.WM_LBUTTONUP when _mode != DragMode.None:
+                EndInteraction();
                 break;
 
             case NativeMethods.WM_RBUTTONUP:
                 ShowMenu();
                 break;
+
+            case 0x0020 /* WM_SETCURSOR */ when hWnd == wParam
+                && ((long)lParam & 0xFFFF) == 1 /* HTCLIENT */:
+                UpdateHoverZone();
+                SetZoneCursor();
+                return (IntPtr)1; // 已处理,跳过默认光标
         }
 
         return NativeMethods.DefWindowProc(hWnd, msg, wParam, lParam);
     }
+
+    private void BeginInteraction(DragMode zone)
+    {
+        if (zone == DragMode.None)
+            return;
+
+        _mode = zone;
+        DragStartRect = _fence.Rect;
+        _ = NativeMethods.GetCursorPos(out _dragStartScreen);
+        _lastFeedbackTicks = 0;
+        _ = NativeMethods.SetCapture(_hwnd);
+    }
+
+    private void ContinueInteraction()
+    {
+        _ = NativeMethods.GetCursorPos(out NativeMethods.POINT cursor);
+        long ticks = Environment.TickCount64;
+        if (ticks - _lastFeedbackTicks < FeedbackThrottle.TotalMilliseconds)
+            return;
+        _lastFeedbackTicks = ticks;
+
+        if (_mode == DragMode.Move)
+        {
+            Moving?.Invoke(this, cursor.X - _dragStartScreen.X, cursor.Y - _dragStartScreen.Y);
+        }
+        else
+        {
+            Rect candidate = ResizedRect(DragStartRect, cursor);
+            Resizing?.Invoke(this, candidate);
+        }
+    }
+
+    private void EndInteraction()
+    {
+        DragMode mode = _mode;
+        _mode = DragMode.None;
+        _ = NativeMethods.ReleaseCapture(_hwnd);
+        _hoverZone = DragMode.None;
+
+        if (mode == DragMode.Move)
+            MoveCompleted?.Invoke(this);
+        else
+            ResizeCompleted?.Invoke(this);
+    }
+
+    /// <summary>以拖动起点矩形为基准,按当前拖动模式与光标位置计算缩放候选矩形(带最小尺寸钳制)。</summary>
+    private Rect ResizedRect(Rect start, NativeMethods.POINT cursor)
+    {
+        int dx = cursor.X - _dragStartScreen.X;
+        int dy = cursor.Y - _dragStartScreen.Y;
+        int left = start.X;
+        int top = start.Y;
+        int right = start.Right;
+        int bottom = start.Bottom;
+
+        if (_mode is DragMode.W or DragMode.NW or DragMode.SW)
+            left = Math.Min(start.X + dx, start.Right - MinWidth);
+        if (_mode is DragMode.E or DragMode.NE or DragMode.SE)
+            right = Math.Max(start.Right + dx, start.X + MinWidth);
+        if (_mode is DragMode.N or DragMode.NW or DragMode.NE)
+            top = Math.Min(start.Y + dy, start.Bottom - MinHeight);
+        if (_mode is DragMode.S or DragMode.SW or DragMode.SE)
+            bottom = Math.Max(start.Bottom + dy, start.Y + MinHeight);
+
+        return new Rect(left, top, right - left, bottom - top);
+    }
+
+    private DragMode ZoneAt(NativeMethods.POINT client)
+    {
+        int x = client.X;
+        int y = client.Y;
+        int w = _width;
+        int h = _height;
+
+        if (y < TitleBarHeight)
+        {
+            if (x < CornerHitPx)
+                return DragMode.NW;
+            if (x >= w - CornerHitPx)
+                return DragMode.NE;
+            return DragMode.Move; // 标题条主体 = 移动
+        }
+
+        bool leftEdge = x < EdgeHitPx;
+        bool rightEdge = x >= w - EdgeHitPx;
+        bool bottomEdge = y >= h - EdgeHitPx;
+
+        if (leftEdge && bottomEdge)
+            return DragMode.SW;
+        if (rightEdge && bottomEdge)
+            return DragMode.SE;
+        if (leftEdge)
+            return DragMode.W;
+        if (rightEdge)
+            return DragMode.E;
+        if (bottomEdge)
+            return DragMode.S;
+
+        return DragMode.None;
+    }
+
+    private void UpdateHoverZone()
+    {
+        // 非拖动时按当前光标位置更新悬停分区(供 WM_SETCURSOR 选光标)
+        _ = NativeMethods.GetCursorPos(out NativeMethods.POINT cursor);
+        var pt = cursor;
+        _ = NativeMethods.ScreenToClient(_hwnd, ref pt);
+        _hoverZone = _mode != DragMode.None ? _mode : ZoneAt(pt);
+    }
+
+    private void SetZoneCursor()
+    {
+        int idc = _hoverZone switch
+        {
+            DragMode.Move => NativeMethods.IDC_SIZEALL,
+            DragMode.N or DragMode.S => NativeMethods.IDC_SIZENS,
+            DragMode.E or DragMode.W => NativeMethods.IDC_SIZEWE,
+            DragMode.NW or DragMode.SE => NativeMethods.IDC_SIZENWSE,
+            DragMode.NE or DragMode.SW => NativeMethods.IDC_SIZENESW,
+            _ => NativeMethods.IDC_ARROW,
+        };
+        _ = NativeMethods.SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)idc));
+    }
+
+    private static NativeMethods.POINT ClientCoordinates(IntPtr lParam) => new()
+    {
+        X = (short)((long)lParam & 0xFFFF),
+        Y = (short)(((long)lParam >> 16) & 0xFFFF),
+    };
 
     private void ShowMenu()
     {
@@ -155,28 +315,45 @@ public sealed class FenceChromeWindow : IDisposable
         menu.Show(new System.Drawing.Point(pos.X, pos.Y));
     }
 
-    private static NativeMethods.POINT Coordinates(IntPtr lParam) => new()
-    {
-        X = (short)((long)lParam & 0xFFFF),
-        Y = (short)(((long)lParam >> 16) & 0xFFFF),
-    };
-
     private void Draw()
     {
-        using var bitmap = new Bitmap(_width, TitleBarHeight, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var bitmap = new Bitmap(_width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var palette = ThemeHelper.GetPalette(Theme);
         using (var g = Graphics.FromImage(bitmap))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            using var path = CreateTopRoundedRect(new Rectangle(0, 0, _width, TitleBarHeight), radius: 10);
-            using var fill = new SolidBrush(Color.FromArgb(160, 24, 24, 30));
-            g.FillPath(fill, path);
+            // 标题条(顶部圆角)
+            using (var titlePath = TopRoundedRect(new Rectangle(0, 0, _width, TitleBarHeight), radius: 10))
+            using (var titleFill = new SolidBrush(palette.TitleBarFill))
+            {
+                g.FillPath(titleFill, titlePath);
+            }
 
-            using var font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
-            g.DrawString(_fence.Name, font, Brushes.White, 10, 4);
+            using (var titleFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold))
+            using (var textBrush = new SolidBrush(palette.TitleText))
+            {
+                g.DrawString(_fence.Name, titleFont, textBrush, 10, 4);
+            }
+
+            // 四边把手线 + 四角把手块(其余区域保持 alpha=0 自动穿透)
+            using var edge = new Pen(palette.EdgeHandle, 2f);
+            g.DrawLine(edge, 1, TitleBarHeight, 1, _height - 2);                 // 左
+            g.DrawLine(edge, _width - 1, TitleBarHeight, _width - 1, _height - 2); // 右
+            g.DrawLine(edge, 1, _height - 1, _width - 1, _height - 1);           // 底
+
+            using var corner = new SolidBrush(palette.EdgeHandle);
+            const int c = CornerHitPx;
+            g.FillRectangle(corner, 0, _height - c, c, c);                        // 左下
+            g.FillRectangle(corner, _width - c, _height - c, c, c);               // 右下
         }
 
+        Present(bitmap);
+    }
+
+    private void Present(Bitmap bitmap)
+    {
         IntPtr hdcScreen = NativeMethods.GetDC(IntPtr.Zero);
         try
         {
@@ -188,7 +365,7 @@ public sealed class FenceChromeWindow : IDisposable
                 {
                     _ = NativeMethods.SelectObject(hdcMem, hBitmap);
 
-                    var size = new NativeMethods.SIZE { CX = _width, CY = TitleBarHeight };
+                    var size = new NativeMethods.SIZE { CX = _width, CY = _height };
                     var srcPosition = new NativeMethods.POINT();
                     var blend = new NativeMethods.BLENDFUNCTION
                     {
@@ -199,7 +376,7 @@ public sealed class FenceChromeWindow : IDisposable
 
                     if (!NativeMethods.UpdateLayeredWindow(_hwnd, hdcScreen, IntPtr.Zero, ref size,
                             hdcMem, ref srcPosition, 0, ref blend, NativeMethods.ULW_ALPHA))
-                        throw new Win32Exception("标题栏 UpdateLayeredWindow 失败。");
+                        throw new Win32Exception("栅栏热点窗口 UpdateLayeredWindow 失败。");
                 }
                 finally
                 {
@@ -217,7 +394,7 @@ public sealed class FenceChromeWindow : IDisposable
         }
     }
 
-    private static GraphicsPath CreateTopRoundedRect(Rectangle rect, int radius)
+    private static GraphicsPath TopRoundedRect(Rectangle rect, int radius)
     {
         var path = new GraphicsPath();
         int d = radius * 2;

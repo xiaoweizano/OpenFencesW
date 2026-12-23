@@ -5,7 +5,7 @@ using DeskFence.Platform.Windows;
 namespace DeskFence.App;
 
 /// <summary>
-/// MVP 装配:背景框 + 标题栏交互 + 托盘 + 轮询重排 + fences.json 持久化。
+/// MVP 装配:背景框 + 栅栏热点窗口(移动/缩放/菜单)+ 托盘 + 轮询重排 + 持久化。
 /// 所有 Win32 窗口操作都发生在主线程(消息循环),跨线程问题无从产生。
 /// </summary>
 internal static class Program
@@ -14,9 +14,12 @@ internal static class Program
     private const int NewFenceHeight = 320;
 
     private static readonly FenceStore Store = new();
+    private static readonly SettingsStore SettingsStore = new();
+    private static readonly SnapshotStore SnapshotStore = new();
     private static readonly List<Fence> Fences = [];
     private static readonly Dictionary<Guid, FenceChromeWindow> Chrome = new();
 
+    private static AppSettings _settings = new();
     private static DesktopIconList? _icons;
     private static BackdropWindow? _backdrop;
     private static TrayIcon? _tray;
@@ -33,6 +36,8 @@ internal static class Program
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         System.Windows.Forms.Application.EnableVisualStyles();
+
+        _settings = SettingsStore.Load();
         Fences.AddRange(Store.Load());
 
         IntPtr listView = DesktopShell.FindDesktopListView();
@@ -54,11 +59,18 @@ internal static class Program
         _tray = new TrayIcon();
         _tray.NewFenceRequested += OnNewFence;
         _tray.PauseToggled += OnPauseToggled;
+        _tray.SettingsRequested += OnSettings;
         _tray.ExitRequested += OnExit;
 
         _messageWindow = new MessageWindow();
         _messageWindow.StartTimer(1, 500);
         _messageWindow.TimerTick += OnTimerTick;
+
+        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "menu")
+        {
+            Console.WriteLine("[selftest] 托盘菜单自测:1.5 秒后编程弹出菜单,1 秒后报告可见性并退出");
+            _messageWindow.StartTimer(2, 1500);
+        }
 
         try
         {
@@ -70,13 +82,7 @@ internal static class Program
             Console.WriteLine($"双击隐藏不可用:{ex.Message}");
         }
 
-        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "menu")
-        {
-            Console.WriteLine("[selftest] 托盘菜单自测:1.5 秒后编程弹出菜单,1 秒后报告可见性并退出");
-            _messageWindow.StartTimer(2, 1500);
-        }
-
-        Console.WriteLine("DeskFence 运行中:托盘菜单可新建栅栏;拖动标题栏移动,右键重命名/删除。");
+        Console.WriteLine("DeskFence 运行中:托盘菜单可新建栅栏/打开设置;拖动标题栏移动,拖边缘缩放,右键重命名/排序/删除。");
         BackdropWindow.RunMessageLoop();
 
         foreach (FenceChromeWindow chrome in Chrome.Values)
@@ -112,35 +118,6 @@ internal static class Program
 
         EnsureExplorerAlive();
         RearrangeAll();
-    }
-
-    /// <summary>双击桌面空白:全部图标移出屏幕暂存(栅栏框保留);再次双击原位恢复。</summary>
-    private static void OnDesktopDoubleClicked(int x, int y)
-    {
-        if (_icons is null || _exiting)
-            return;
-
-        if (!_iconsHidden)
-        {
-            DesktopIcon[] icons = _icons.GetAll();
-            _savedPositions = icons.Select(i => (i.Index, i.Position)).ToList();
-            foreach (DesktopIcon icon in icons)
-                _icons.SetPosition(icon.Index, new Point(-32000, -32000));
-            _iconsHidden = true;
-            Console.WriteLine($"[双击隐藏] 已隐藏 {icons.Length} 个图标,再次双击桌面空白恢复");
-        }
-        else
-        {
-            if (_savedPositions is not null)
-            {
-                foreach ((int index, Point position) in _savedPositions)
-                    _icons.SetPosition(index, position);
-            }
-
-            _iconsHidden = false;
-            _savedPositions = null;
-            Console.WriteLine("[双击隐藏] 图标已恢复原位");
-        }
     }
 
     /// <summary>Explorer 重启后:图标列表句柄失效、WorkerW 夹层随 Explorer 一起消失,全部重建。</summary>
@@ -217,6 +194,27 @@ internal static class Program
         RearrangeAll();
     }
 
+    private static void OnResizing(FenceChromeWindow chrome, Rect candidate)
+    {
+        Fence fence = chrome.FenceRef;
+        fence.Rect = candidate;
+        chrome.MoveTo(candidate);
+        RenderBackdrop();
+    }
+
+    private static void OnResizeCompleted(FenceChromeWindow chrome)
+    {
+        Fence fence = chrome.FenceRef;
+
+        if (FenceEngine.OverlapsAny(fence, Fences))
+            fence.Rect = chrome.DragStartRect; // 缩放撞上其他栅栏:回弹
+
+        chrome.MoveTo(fence.Rect);
+        RenderBackdrop();
+        Store.Save(Fences);
+        RearrangeAll();
+    }
+
     private static void OnNewFence()
     {
         var fence = new Fence
@@ -237,6 +235,80 @@ internal static class Program
         _paused = !_paused;
         if (_tray is not null)
             _tray.Paused = _paused;
+    }
+
+    private static void OnSettings()
+    {
+        bool autostart = Autostart.IsEnabled();
+        using var dialog = new SettingsDialog(_settings, autostart, SnapshotStore.HasSnapshot());
+        dialog.SnapshotSaveRequested += () =>
+        {
+            if (_icons is null)
+                return;
+            Dictionary<string, Point> positions = _icons.GetAll()
+                .GroupBy(i => i.Label)
+                .ToDictionary(g => g.Key, g => g.First().Position);
+            SnapshotStore.Save(positions);
+            System.Windows.Forms.MessageBox.Show(
+                dialog, $"已备份 {positions.Count} 个图标位置。", "快照",
+                System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Information);
+        };
+        dialog.SnapshotRestoreRequested += () =>
+        {
+            if (_icons is null || _iconsHidden)
+                return;
+            if (!SnapshotStore.TryLoad(out Dictionary<string, Point> positions))
+            {
+                System.Windows.Forms.MessageBox.Show(
+                    dialog, "没有可用的快照。", "快照",
+                    System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
+                return;
+            }
+
+            int restored = 0;
+            foreach (DesktopIcon icon in _icons.GetAll())
+            {
+                if (positions.TryGetValue(icon.Label, out Point target) && icon.Position != target)
+                {
+                    _icons.SetPosition(icon.Index, target);
+                    restored++;
+                }
+            }
+
+            System.Windows.Forms.MessageBox.Show(
+                dialog, $"已按快照还原 {restored} 个图标位置。", "快照",
+                System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Information);
+        };
+
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK)
+            return;
+
+        // 应用设置
+        bool themeChanged = _settings.Theme != dialog.SelectedTheme;
+        _settings.Theme = dialog.SelectedTheme;
+        _settings.HideIconsOnDoubleClick = dialog.HideIconsOnDoubleClick;
+        SettingsStore.Save(_settings);
+
+        if (dialog.AutostartEnabled != autostart)
+        {
+            try
+            {
+                Autostart.SetEnabled(dialog.AutostartEnabled);
+            }
+            catch (InvalidOperationException ex)
+            {
+                Console.WriteLine($"开机自启设置失败:{ex.Message}");
+            }
+        }
+
+        if (themeChanged)
+        {
+            if (_backdrop is not null)
+                _backdrop.Theme = _settings.Theme;
+            foreach (FenceChromeWindow chrome in Chrome.Values)
+                chrome.Theme = _settings.Theme;
+            RenderBackdrop();
+        }
     }
 
     private static void OnExit()
@@ -268,9 +340,11 @@ internal static class Program
 
     private static void CreateChrome(Fence fence)
     {
-        var chrome = new FenceChromeWindow(fence);
+        var chrome = new FenceChromeWindow(fence, _settings.Theme);
         chrome.Moving += OnMoving;
         chrome.MoveCompleted += OnMoveCompleted;
+        chrome.Resizing += OnResizing;
+        chrome.ResizeCompleted += OnResizeCompleted;
         chrome.Renamed += (_, _) => Store.Save(Fences);
         chrome.SortModeToggled += OnSortModeToggled;
         chrome.DeleteRequested += OnDelete;
@@ -283,6 +357,35 @@ internal static class Program
         fence.SortMode = fence.SortMode == FenceSortMode.EntryOrder ? FenceSortMode.Name : FenceSortMode.EntryOrder;
         Store.Save(Fences);
         RearrangeAll();
+    }
+
+    /// <summary>双击桌面空白:全部图标移出屏幕暂存(栅栏框保留);再次双击原位恢复。</summary>
+    private static void OnDesktopDoubleClicked(int x, int y)
+    {
+        if (_icons is null || _exiting || !_settings.HideIconsOnDoubleClick)
+            return;
+
+        if (!_iconsHidden)
+        {
+            DesktopIcon[] icons = _icons.GetAll();
+            _savedPositions = icons.Select(i => (i.Index, i.Position)).ToList();
+            foreach (DesktopIcon icon in icons)
+                _icons.SetPosition(icon.Index, new Point(-32000, -32000));
+            _iconsHidden = true;
+            Console.WriteLine($"[双击隐藏] 已隐藏 {icons.Length} 个图标,再次双击桌面空白恢复");
+        }
+        else
+        {
+            if (_savedPositions is not null)
+            {
+                foreach ((int index, Point position) in _savedPositions)
+                    _icons.SetPosition(index, position);
+            }
+
+            _iconsHidden = false;
+            _savedPositions = null;
+            Console.WriteLine("[双击隐藏] 图标已恢复原位");
+        }
     }
 
     /// <summary>新建 Fence 时收纳框内图标;放不下的溢出图标让位推到最近空位。</summary>
