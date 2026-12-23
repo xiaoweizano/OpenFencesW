@@ -83,6 +83,8 @@ internal static class NativeMethods
 
     public const int GWL_STYLE = -16;
     public const int SW_SHOWNA = 8;
+    public const int SW_HIDE = 0;
+    public const int SW_SHOW = 5;
 
     public const uint WS_EX_LAYERED = 0x00080000;
     public const uint WS_EX_TRANSPARENT = 0x00000020;

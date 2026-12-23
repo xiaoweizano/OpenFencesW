@@ -25,6 +25,10 @@ public static class DesktopShell
         NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSCREEN),
         NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN));
 
+    /// <summary>显示/隐藏桌面图标列表窗口本身(双击隐藏的标准手法;Explorer 不允许图标停在屏幕外)。</summary>
+    public static void SetDesktopIconsVisible(IntPtr listView, bool visible) =>
+        _ = NativeMethods.ShowWindow(listView, visible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
+
     /// <summary>找到桌面图标列表(SysListView32)。Explorer 未就绪或正在重启时返回 IntPtr.Zero。</summary>
     public static IntPtr FindDesktopListView()
     {

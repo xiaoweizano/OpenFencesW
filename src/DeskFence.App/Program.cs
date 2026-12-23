@@ -28,7 +28,6 @@ internal static class Program
     private static bool _paused;
     private static bool _exiting;
     private static bool _iconsHidden;
-    private static List<(int Index, Point Position)>? _savedPositions;
     private static List<(int Index, Point Position)>? _savedPositionsBeforeTest;
     private static Size _screen;
     private static Size _cell;
@@ -219,9 +218,8 @@ internal static class Program
         _icons = new DesktopIconList(listView);
         _cell = _icons.GetSpacing();
 
-        // Explorer 重启后图标位置已由 Explorer 自己重排,隐藏暂存不再可靠,解除隐藏状态
+        // Explorer 重启后列表窗口是新的(可见),隐藏状态清零
         _iconsHidden = false;
-        _savedPositions = null;
 
         _backdrop?.Dispose();
         _backdrop = BackdropWindow.CreateAndShow();
@@ -513,10 +511,10 @@ internal static class Program
     {
         try
         {
-            if (_iconsHidden && _icons is not null && _savedPositions is not null)
+            if (_iconsHidden && _icons is not null)
             {
-                foreach ((int index, Point position) in _savedPositions)
-                    _icons.SetPosition(index, position);
+                DesktopShell.SetDesktopIconsVisible(_icons.ListViewHandle, true);
+                _iconsHidden = false;
             }
         }
         catch
@@ -568,33 +566,15 @@ internal static class Program
         RearrangeAll();
     }
 
-    /// <summary>双击桌面空白:全部图标移出屏幕暂存(栅栏框保留);再次双击原位恢复。</summary>
+    /// <summary>双击桌面空白:隐藏桌面图标列表窗口本身(Explorer 不允许图标停在屏幕外,隐藏窗口才是标准手法);再双击恢复。</summary>
     private static void OnDesktopDoubleClicked(int x, int y)
     {
         if (_icons is null || _exiting || !_settings.HideIconsOnDoubleClick)
             return;
 
-        if (!_iconsHidden)
-        {
-            DesktopIcon[] icons = _icons.GetAll();
-            _savedPositions = icons.Select(i => (i.Index, i.Position)).ToList();
-            foreach (DesktopIcon icon in icons)
-                _icons.SetPosition(icon.Index, new Point(-32000, -32000));
-            _iconsHidden = true;
-            Console.WriteLine($"[双击隐藏] 已隐藏 {icons.Length} 个图标,再次双击桌面空白恢复");
-        }
-        else
-        {
-            if (_savedPositions is not null)
-            {
-                foreach ((int index, Point position) in _savedPositions)
-                    _icons.SetPosition(index, position);
-            }
-
-            _iconsHidden = false;
-            _savedPositions = null;
-            Console.WriteLine("[双击隐藏] 图标已恢复原位");
-        }
+        _iconsHidden = !_iconsHidden;
+        DesktopShell.SetDesktopIconsVisible(_icons.ListViewHandle, !_iconsHidden);
+        Console.WriteLine(_iconsHidden ? "[双击隐藏] 图标已隐藏,再次双击桌面空白恢复" : "[双击隐藏] 图标已恢复");
     }
 
     private static Rect FindNewFenceRect()
