@@ -16,8 +16,8 @@ public sealed class MessageWindow : IDisposable
     /// <summary>窗口收到的每条消息(非定时器)。在创建线程上触发。</summary>
     public event Action<uint, IntPtr, IntPtr>? MessageReceived;
 
-    /// <summary>定时器心跳。在创建线程上触发。</summary>
-    public event Action? TimerTick;
+    /// <summary>定时器心跳(携带定时器 id)。在创建线程上触发。</summary>
+    public event Action<long>? TimerTick;
 
     public MessageWindow()
     {
@@ -42,13 +42,16 @@ public sealed class MessageWindow : IDisposable
     }
 
     /// <summary>在主线程消息循环上启动周期定时器。</summary>
-    public void StartTimer(uint intervalMs) =>
-        _ = NativeMethods.SetTimer(_hwnd, (IntPtr)1, intervalMs, IntPtr.Zero);
+    public void StartTimer(long id, uint intervalMs) =>
+        _ = NativeMethods.SetTimer(_hwnd, (IntPtr)id, intervalMs, IntPtr.Zero);
+
+    public void StopTimer(long id) =>
+        _ = NativeMethods.KillTimer(_hwnd, (IntPtr)id);
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (msg == NativeMethods.WM_TIMER && wParam == (IntPtr)1)
-            TimerTick?.Invoke();
+        if (msg == NativeMethods.WM_TIMER)
+            TimerTick?.Invoke((long)wParam);
         else
             MessageReceived?.Invoke(msg, wParam, lParam);
 

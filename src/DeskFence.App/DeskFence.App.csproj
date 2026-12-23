@@ -6,12 +6,19 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Platforms>x64</Platforms>
+    <UseWindowsForms>true</UseWindowsForms>
     <!-- 技术验证阶段的控制台宿主;Avalonia UI 与托盘在 spike 通过后引入 -->
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\DeskFence.Core\DeskFence.Core.csproj" />
     <ProjectReference Include="..\DeskFence.Platform.Windows\DeskFence.Platform.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 避免与 DeskFence.Core 的 Point/Size 冲突;App 仅全限定调用 WinForms -->
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
   </ItemGroup>
 
 </Project>

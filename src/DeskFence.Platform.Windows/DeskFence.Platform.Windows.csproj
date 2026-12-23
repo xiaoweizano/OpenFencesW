@@ -5,11 +5,18 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Platforms>x64</Platforms>
+    <UseWindowsForms>true</UseWindowsForms>
     <!-- 平台层禁止被 Core 反向依赖;此项目是唯一允许碰 OS API 的地方(见 ADR 0003) -->
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\DeskFence.Core\DeskFence.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 避免与 DeskFence.Core 的 Point/Size 冲突;用到 System.Drawing 的文件都有显式 using -->
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
   </ItemGroup>
 
   <ItemGroup>

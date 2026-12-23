@@ -126,7 +126,6 @@ public sealed class BackdropWindow : IDisposable
                 {
                     _ = NativeMethods.SelectObject(hdcMem, hBitmap);
 
-                    var dstPosition = new NativeMethods.POINT();
                     var size = new NativeMethods.SIZE { CX = _width, CY = _height };
                     var srcPosition = new NativeMethods.POINT();
                     var blend = new NativeMethods.BLENDFUNCTION

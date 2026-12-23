@@ -15,9 +15,6 @@ public sealed class FenceChromeWindow : IDisposable
 {
     public const int TitleBarHeight = Packing.DefaultTitleBarHeight;
 
-    private const int CmdRename = 1;
-    private const int CmdDelete = 2;
-
     /// <summary>拖动节流:Moving 回调的最小间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
     private static readonly TimeSpan MovingThrottle = TimeSpan.FromMilliseconds(30);
 
@@ -45,6 +42,9 @@ public sealed class FenceChromeWindow : IDisposable
 
     /// <summary>用户在菜单里确认重命名,携带新名称。</summary>
     public event Action<FenceChromeWindow, string>? Renamed;
+
+    /// <summary>用户请求切换排序方式(按名称 / 按进入顺序)。</summary>
+    public event Action<FenceChromeWindow>? SortModeToggled;
 
     public event Action<FenceChromeWindow>? DeleteRequested;
 
@@ -132,34 +132,27 @@ public sealed class FenceChromeWindow : IDisposable
 
     private void ShowMenu()
     {
-        IntPtr menu = NativeMethods.CreatePopupMenu();
-        if (menu == IntPtr.Zero)
-            return;
-
-        _ = NativeMethods.AppendMenuW(menu, 0, (IntPtr)CmdRename, "重命名");
-        _ = NativeMethods.AppendMenuW(menu, 0, (IntPtr)CmdDelete, "删除");
-
-        _ = NativeMethods.SetForegroundWindow(_hwnd);
-        NativeMethods.GetCursorPos(out NativeMethods.POINT pos);
-        int cmd = NativeMethods.TrackPopupMenu(menu,
-            NativeMethods.TPM_RETURNCMD | NativeMethods.TPM_RIGHTBUTTON, pos.X, pos.Y, _hwnd, IntPtr.Zero);
-        _ = NativeMethods.DestroyMenu(menu);
-
-        switch (cmd)
+        // WinForms ContextMenuStrip 自带前台激活处理,且 Show 为非模态弹出——
+        // 与 TrayIcon 同理,避免手写 TrackPopupMenu 的"弹出即消失"坑。
+        using var menu = new System.Windows.Forms.ContextMenuStrip();
+        _ = menu.Items.Add("重命名", null, (_, _) =>
         {
-            case CmdRename:
-                string? newName = PromptWindow.Show("重命名栅栏", _fence.Name);
-                if (!string.IsNullOrWhiteSpace(newName) && newName != _fence.Name)
-                {
-                    _fence.Name = newName;
-                    Draw();
-                    Renamed?.Invoke(this, newName);
-                }
-                break;
-            case CmdDelete:
-                DeleteRequested?.Invoke(this);
-                break;
-        }
+            string? newName = PromptWindow.Show("重命名栅栏", _fence.Name);
+            if (!string.IsNullOrWhiteSpace(newName) && newName != _fence.Name)
+            {
+                _fence.Name = newName;
+                Draw();
+                Renamed?.Invoke(this, newName);
+            }
+        });
+        _ = menu.Items.Add(
+            _fence.SortMode == FenceSortMode.EntryOrder ? "按名称排序" : "按进入顺序排序",
+            null,
+            (_, _) => SortModeToggled?.Invoke(this));
+        _ = menu.Items.Add("删除", null, (_, _) => DeleteRequested?.Invoke(this));
+
+        NativeMethods.GetCursorPos(out NativeMethods.POINT pos);
+        menu.Show(new System.Drawing.Point(pos.X, pos.Y));
     }
 
     private static NativeMethods.POINT Coordinates(IntPtr lParam) => new()

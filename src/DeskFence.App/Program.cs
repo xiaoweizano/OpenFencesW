@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using DeskFence.Core;
 using DeskFence.Platform.Windows;
 
@@ -20,14 +21,18 @@ internal static class Program
     private static BackdropWindow? _backdrop;
     private static TrayIcon? _tray;
     private static MessageWindow? _messageWindow;
+    private static GlobalMouseHook? _mouseHook;
     private static bool _paused;
     private static bool _exiting;
+    private static bool _iconsHidden;
+    private static List<(int Index, Point Position)>? _savedPositions;
     private static Size _screen;
     private static Size _cell;
 
     private static int Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+        System.Windows.Forms.Application.EnableVisualStyles();
         Fences.AddRange(Store.Load());
 
         IntPtr listView = DesktopShell.FindDesktopListView();
@@ -52,8 +57,24 @@ internal static class Program
         _tray.ExitRequested += OnExit;
 
         _messageWindow = new MessageWindow();
-        _messageWindow.StartTimer(500);
+        _messageWindow.StartTimer(1, 500);
         _messageWindow.TimerTick += OnTimerTick;
+
+        try
+        {
+            _mouseHook = new GlobalMouseHook();
+            _mouseHook.DesktopDoubleClicked += (x, y) => OnDesktopDoubleClicked(x, y);
+        }
+        catch (Win32Exception ex)
+        {
+            Console.WriteLine($"双击隐藏不可用:{ex.Message}");
+        }
+
+        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "menu")
+        {
+            Console.WriteLine("[selftest] 托盘菜单自测:1.5 秒后编程弹出菜单,1 秒后报告可见性并退出");
+            _messageWindow.StartTimer(2, 1500);
+        }
 
         Console.WriteLine("DeskFence 运行中:托盘菜单可新建栅栏;拖动标题栏移动,右键重命名/删除。");
         BackdropWindow.RunMessageLoop();
@@ -63,17 +84,63 @@ internal static class Program
         _backdrop.Dispose();
         _tray.Dispose();
         _messageWindow.Dispose();
+        _mouseHook?.Dispose();
         _icons.Dispose();
         return 0;
     }
 
-    private static void OnTimerTick()
+    private static void OnTimerTick(long timerId)
     {
-        if (_paused || _exiting)
+        if (timerId == 2) // 自测:编程弹出托盘菜单
+        {
+            _messageWindow?.StopTimer(2);
+            _tray?.ShowMenuForTest();
+            _messageWindow?.StartTimer(3, 1000);
+            return;
+        }
+
+        if (timerId == 3) // 自测:报告菜单可见性并退出
+        {
+            _messageWindow?.StopTimer(3);
+            Console.WriteLine($"[selftest] 菜单可见 = {_tray?.MenuVisible}");
+            OnExit();
+            return;
+        }
+
+        if (_paused || _exiting || _iconsHidden)
             return;
 
         EnsureExplorerAlive();
         RearrangeAll();
+    }
+
+    /// <summary>双击桌面空白:全部图标移出屏幕暂存(栅栏框保留);再次双击原位恢复。</summary>
+    private static void OnDesktopDoubleClicked(int x, int y)
+    {
+        if (_icons is null || _exiting)
+            return;
+
+        if (!_iconsHidden)
+        {
+            DesktopIcon[] icons = _icons.GetAll();
+            _savedPositions = icons.Select(i => (i.Index, i.Position)).ToList();
+            foreach (DesktopIcon icon in icons)
+                _icons.SetPosition(icon.Index, new Point(-32000, -32000));
+            _iconsHidden = true;
+            Console.WriteLine($"[双击隐藏] 已隐藏 {icons.Length} 个图标,再次双击桌面空白恢复");
+        }
+        else
+        {
+            if (_savedPositions is not null)
+            {
+                foreach ((int index, Point position) in _savedPositions)
+                    _icons.SetPosition(index, position);
+            }
+
+            _iconsHidden = false;
+            _savedPositions = null;
+            Console.WriteLine("[双击隐藏] 图标已恢复原位");
+        }
     }
 
     /// <summary>Explorer 重启后:图标列表句柄失效、WorkerW 夹层随 Explorer 一起消失,全部重建。</summary>
@@ -90,6 +157,10 @@ internal static class Program
         _icons = new DesktopIconList(listView);
         _cell = _icons.GetSpacing();
 
+        // Explorer 重启后图标位置已由 Explorer 自己重排,隐藏暂存不再可靠,解除隐藏状态
+        _iconsHidden = false;
+        _savedPositions = null;
+
         _backdrop?.Dispose();
         _backdrop = BackdropWindow.CreateAndShow();
         RenderBackdrop();
@@ -98,7 +169,7 @@ internal static class Program
     /// <summary>位置制核心循环:每个 Fence 收纳框内成员并压紧排列,只写有变化的图标位置。</summary>
     private static void RearrangeAll()
     {
-        if (_icons is null)
+        if (_icons is null || _iconsHidden)
             return;
 
         DesktopIcon[] icons = _icons.GetAll();
@@ -107,10 +178,11 @@ internal static class Program
             if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome) && chrome.IsDragging)
                 continue;
 
-            List<DesktopIcon> members = icons
-                .Where(i => fence.Rect.Contains(i.Position))
-                .OrderBy(i => i.Position.Y)
-                .ThenBy(i => i.Position.X)
+            IEnumerable<DesktopIcon> inside = icons.Where(i => fence.Rect.Contains(i.Position));
+            List<DesktopIcon> members = (fence.SortMode == FenceSortMode.Name
+                    ? inside.OrderBy(i => i.Label, StringComparer.CurrentCulture)
+                        .ThenBy(i => i.Position.Y).ThenBy(i => i.Position.X)
+                    : inside.OrderBy(i => i.Position.Y).ThenBy(i => i.Position.X))
                 .ToList();
 
             Packing.Result result = Packing.Arrange(fence.Rect, _cell, members);
@@ -170,6 +242,16 @@ internal static class Program
     private static void OnExit()
     {
         _exiting = true;
+
+        // 退出前必须恢复图标,否则它们留在屏幕外,重启后也看不见
+        if (_iconsHidden && _icons is not null && _savedPositions is not null)
+        {
+            foreach ((int index, Point position) in _savedPositions)
+                _icons.SetPosition(index, position);
+            _iconsHidden = false;
+            _savedPositions = null;
+        }
+
         Store.Save(Fences);
         BackdropWindow.QuitMessageLoop();
     }
@@ -190,8 +272,17 @@ internal static class Program
         chrome.Moving += OnMoving;
         chrome.MoveCompleted += OnMoveCompleted;
         chrome.Renamed += (_, _) => Store.Save(Fences);
+        chrome.SortModeToggled += OnSortModeToggled;
         chrome.DeleteRequested += OnDelete;
         Chrome[fence.Id] = chrome;
+    }
+
+    private static void OnSortModeToggled(FenceChromeWindow chrome)
+    {
+        Fence fence = chrome.FenceRef;
+        fence.SortMode = fence.SortMode == FenceSortMode.EntryOrder ? FenceSortMode.Name : FenceSortMode.EntryOrder;
+        Store.Save(Fences);
+        RearrangeAll();
     }
 
     /// <summary>新建 Fence 时收纳框内图标;放不下的溢出图标让位推到最近空位。</summary>
