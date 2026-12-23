@@ -13,6 +13,9 @@ internal static class NativeMethods
     public const uint LVM_GETITEMSPACING = LVM_FIRST + 17;
     public const uint LVM_GETITEMTEXTW = LVM_FIRST + 115;
 
+    public const uint SPI_ICONHORIZONTALSPACING = 0x000D;
+    public const uint SPI_ICONVERTICALSPACING = 0x0025;
+
     public const uint LVIF_TEXT = 0x0001;
 
     public const uint PROCESS_VM_OPERATION = 0x0008;
@@ -214,6 +217,9 @@ internal static class NativeMethods
 
     [DllImport("gdi32.dll", SetLastError = true)]
     public static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref int pvParam, uint fWinIni);
 
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);

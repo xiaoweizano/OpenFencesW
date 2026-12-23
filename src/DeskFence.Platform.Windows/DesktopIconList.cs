@@ -55,7 +55,15 @@ public sealed class DesktopIconList : IDisposable
     public Size GetSpacing()
     {
         uint packed = (uint)NativeMethods.SendMessage(_listView, NativeMethods.LVM_GETITEMSPACING, IntPtr.Zero, IntPtr.Zero);
-        return new Size((short)(packed & 0xFFFF), (short)((packed >> 16) & 0xFFFF));
+        if (packed != 0)
+            return new Size((short)(packed & 0xFFFF), (short)((packed >> 16) & 0xFFFF));
+
+        // Win10 桌面 SysListView32 对 LVM_GETITEMSPACING 实测返回 0,退回系统图标间距参数
+        int cx = 0;
+        int cy = 0;
+        _ = NativeMethods.SystemParametersInfoW(NativeMethods.SPI_ICONHORIZONTALSPACING, 0, ref cx, 0);
+        _ = NativeMethods.SystemParametersInfoW(NativeMethods.SPI_ICONVERTICALSPACING, 0, ref cy, 0);
+        return cx > 0 && cy > 0 ? new Size(cx, cy) : new Size(76, 94);
     }
 
     /// <summary>枚举全部桌面图标(序号、标签、当前位置)。</summary>
