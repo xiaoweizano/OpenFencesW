@@ -48,7 +48,8 @@ public class FenceEngineTests
 
         Point? spot = FenceEngine.FindFreeSpot(icons, [], Cell, Screen, new Point(100, 100));
 
-        Assert.Equal(new Point(176, 100), spot);
+        // 起点对齐网格 (152,188) 后向右一格
+        Assert.Equal(new Point(228, 188), spot);
     }
 
     [Fact]
@@ -63,8 +64,8 @@ public class FenceEngineTests
 
         Point? spot = FenceEngine.FindFreeSpot(icons, [fence], Cell, Screen, new Point(100, 100));
 
-        // (176,100) 被占 → (252,100)(328,100)(404,100)(480,100) 都在 fence(右缘 500)内 → (556,100) fence 外且空
-        Assert.Equal(new Point(556, 100), spot);
+        // (228,188)(304,188)(380,188)(456,188) 都在 fence(右缘 500)内 → (532,188) fence 外且空
+        Assert.Equal(new Point(532, 188), spot);
     }
 
     [Fact]

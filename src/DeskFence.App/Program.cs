@@ -29,8 +29,10 @@ internal static class Program
     private static bool _exiting;
     private static bool _iconsHidden;
     private static List<(int Index, Point Position)>? _savedPositionsBeforeTest;
+    private static List<(int Index, Point Position)>? _selftestAfter;
     private static Size _screen;
     private static Size _cell;
+    private static Point _gridOrigin;
 
     private static int Main()
     {
@@ -55,6 +57,7 @@ internal static class Program
         _icons = new DesktopIconList(listView);
         _screen = DesktopShell.GetPrimaryScreenSize();
         _cell = _icons.GetSpacing();
+        _gridOrigin = ComputeGridOrigin(_icons.GetAll(), _cell);
 
         _backdrop = BackdropWindow.CreateAndShow();
         _backdrop.Theme = _settings.Theme;
@@ -163,7 +166,8 @@ internal static class Program
                 RearrangeAll();
                 var after = _icons.GetAll();
                 int inFence = after.Count(i => Fences[0].Rect.Contains(i.Position));
-                Console.WriteLine($"[selftest] 已塞入 {moved} 个图标;栅栏内 = {inFence},溢出 = {Fences[0].OverflowCount},容量 = {Packing.CapacityOf(Fences[0].Rect, _cell).Capacity}");
+                Console.WriteLine($"[selftest] 已塞入 {moved} 个图标;栅栏内 = {inFence},溢出 = {Fences[0].OverflowCount},容量 = {Packing.CapacityOf(Fences[0].Rect, _cell, _gridOrigin).Capacity}");
+                _selftestAfter = after.Select(i => (i.Index, i.Position)).ToList();
                 _messageWindow?.StartTimer(3, 6000); // 给外部截图留 5.5 秒窗口,之后恢复并退出
             }
 
@@ -184,6 +188,46 @@ internal static class Program
             else if (mode == "paging" && Fences.Count > 0)
             {
                 Console.WriteLine($"[selftest] 栅栏「{Fences[0].Name}」页数 = {Fences[0].TotalPages},当前页 = {Fences[0].CurrentPage + 1}");
+                if (_selftestAfter is not null && _icons is not null)
+                {
+                    DesktopIcon[] now = _icons.GetAll();
+                    var changedIcons = now.Where(i =>
+                        _selftestAfter.First(s => s.Index == i.Index).Position != i.Position).ToList();
+                    Console.WriteLine($"[selftest] 6 秒对比①:位置变化图标数 = {changedIcons.Count}");
+                    foreach (DesktopIcon c in changedIcons)
+                    {
+                        Point before = _selftestAfter.First(s => s.Index == c.Index).Position;
+                        Console.WriteLine($"[selftest]   变化 [{c.Index}]「{c.Label}」({before.X},{before.Y}) -> ({c.Position.X},{c.Position.Y})");
+                    }
+
+                    // 再等 5 秒做对比②:两段都无变化才是真稳态
+                    _selftestAfter = now.Select(i => (i.Index, i.Position)).ToList();
+                    _messageWindow?.StartTimer(5, 5000);
+                    return;
+                }
+            }
+
+            if (_icons is not null && _savedPositionsBeforeTest is not null)
+            {
+                foreach ((int index, Point position) in _savedPositionsBeforeTest)
+                    _icons.SetPosition(index, position);
+                _savedPositionsBeforeTest = null;
+            }
+
+            OnExit();
+            return;
+        }
+
+        if (timerId == 5) // 自测:第二次稳态对比后恢复并退出
+        {
+            _messageWindow?.StopTimer(5);
+            if (_selftestAfter is not null && _icons is not null)
+            {
+                DesktopIcon[] now = _icons.GetAll();
+                int changed = now.Count(i =>
+                    _selftestAfter.First(s => s.Index == i.Index).Position != i.Position);
+                Console.WriteLine($"[selftest] 5 秒对比②:位置变化图标数 = {changed}(0 = 真稳态)");
+                _selftestAfter = null;
             }
 
             if (_icons is not null && _savedPositionsBeforeTest is not null)
@@ -217,6 +261,7 @@ internal static class Program
         _icons?.Dispose();
         _icons = new DesktopIconList(listView);
         _cell = _icons.GetSpacing();
+        _gridOrigin = ComputeGridOrigin(_icons.GetAll(), _cell);
 
         // Explorer 重启后列表窗口是新的(可见),隐藏状态清零
         _iconsHidden = false;
@@ -240,15 +285,15 @@ internal static class Program
             if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome) && chrome.IsDragging)
                 continue;
 
-            // 全序 = 在场成员(矩形内)。溢出容量的成员保持原位不动(Explorer 不允许图标停在屏幕外)。
+            // 全序 = 在场成员(矩形内)。排序键与列优先布局一致(先 X 后 Y),保证压紧结果下一轮不变(稳态)。
             IEnumerable<DesktopIcon> inside = icons.Where(i => fence.Rect.Contains(i.Position));
             List<DesktopIcon> members = (fence.SortMode == FenceSortMode.Name
                     ? inside.OrderBy(i => i.Label, StringComparer.CurrentCulture)
-                        .ThenBy(i => i.Position.Y).ThenBy(i => i.Position.X)
-                    : inside.OrderBy(i => i.Position.Y).ThenBy(i => i.Position.X))
+                        .ThenBy(i => i.Position.X).ThenBy(i => i.Position.Y)
+                    : inside.OrderBy(i => i.Position.X).ThenBy(i => i.Position.Y))
                 .ToList();
 
-            (_, _, int capacity) = Packing.CapacityOf(fence.Rect, _cell);
+            (_, _, int capacity) = Packing.CapacityOf(fence.Rect, _cell, _gridOrigin);
             fence.TotalPages = Math.Max(1, (members.Count + capacity - 1) / capacity);
             fence.CurrentPage = Math.Clamp(fence.CurrentPage, 0, fence.TotalPages - 1);
             fence.OverflowCount = Math.Max(0, members.Count - capacity);
@@ -258,12 +303,28 @@ internal static class Program
                 .Take(capacity)
                 .ToList();
 
-            Packing.Result result = Packing.Arrange(fence.Rect, _cell, pageMembers);
+            Packing.Result result = Packing.Arrange(fence.Rect, _cell, pageMembers, _gridOrigin);
             foreach (Packing.Placement placement in result.Placements)
             {
                 DesktopIcon icon = pageMembers.Single(m => m.Index == placement.IconIndex);
                 if (icon.Position != placement.Position)
                     _icons.SetPosition(placement.IconIndex, placement.Position);
+            }
+
+            // 溢出成员:推到栅栏外最近的网格空位(离开矩形即游离,不再参与下轮;留在原位会与写入位重叠)
+            if (members.Count > capacity)
+            {
+                var snapshot = icons.ToList();
+                foreach (DesktopIcon icon in members.Skip(capacity))
+                {
+                    Point? spot = FenceEngine.FindFreeSpot(snapshot, Fences, _cell, _screen, icon.Position, _gridOrigin);
+                    if (spot is Point target && icon.Position != target)
+                    {
+                        _icons.SetPosition(icon.Index, target);
+                        int idx = snapshot.FindIndex(s => s.Index == icon.Index);
+                        snapshot[idx] = icon with { Position = target };
+                    }
+                }
             }
         }
 
@@ -601,5 +662,30 @@ internal static class Program
     {
         if (_backdrop is not null)
             _backdrop.Render(Fences);
+    }
+
+    /// <summary>
+    /// 推出系统图标网格的相位:所有合法图标坐标满足 x ≡ originX (mod cellW)、y ≡ originY (mod cellH)。
+    /// 取现有图标坐标模 spacing 的众数(大多数图标落在网格上),写位置时对齐它,避免 Explorer snap 引起轮询振荡。
+    /// </summary>
+    private static Point ComputeGridOrigin(IReadOnlyList<DesktopIcon> icons, Size cell)
+    {
+        if (icons.Count == 0 || cell.Width <= 0 || cell.Height <= 0)
+            return default;
+
+        int Mode(IEnumerable<int> values)
+        {
+            var counts = new Dictionary<int, int>();
+            foreach (int v in values)
+            {
+                counts[v] = counts.TryGetValue(v, out int c) ? c + 1 : 1;
+            }
+
+            return counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).First().Key;
+        }
+
+        int originX = Mode(icons.Select(i => ((i.Position.X % cell.Width) + cell.Width) % cell.Width));
+        int originY = Mode(icons.Select(i => ((i.Position.Y % cell.Height) + cell.Height) % cell.Height));
+        return new Point(originX, originY);
     }
 }

@@ -12,7 +12,7 @@ public class PackingCapacityTests
     {
         var fence = new Rect(0, 0, 400, 400);
         var (_, _, capacity) = Packing.CapacityOf(fence, Cell);
-        Assert.Equal(15, capacity); // 5 列 × 3 行
+        Assert.Equal(12, capacity); // 对齐后 4 列 × 3 行
     }
 
     [Fact]
@@ -26,20 +26,19 @@ public class PackingCapacityTests
     [Fact]
     public void Page_window_of_members_is_arranged()
     {
-        // 分页语义:第二页(成员 15..29)从栅格 0 重新开始铺
+        // 分页语义:第二页成员从栅格 0 重新开始铺
         var fence = new Rect(0, 0, 400, 400);
         var icons = Enumerable.Range(0, 20).Select(i => new DesktopIcon(i, $"icon-{i}", new Point(i, 0))).ToArray();
 
         var (_, _, capacity) = Packing.CapacityOf(fence, Cell);
-        Assert.Equal(15, capacity);
+        Assert.Equal(12, capacity);
 
-        var secondPage = icons.Skip(15).Take(capacity).ToList();
+        var secondPage = icons.Skip(12).Take(capacity).ToList();
         var result = Packing.Arrange(fence, Cell, secondPage);
-        Assert.Equal(5, result.Placements.Count);
+        Assert.Equal(8, result.Placements.Count);
         Assert.Empty(result.OverflowIndices);
-        // 第二页第一个图标也铺在左上角
-        Assert.Equal(new Point(Packing.DefaultPadding, Packing.DefaultPadding + Packing.DefaultTitleBarHeight),
-            result.Placements[0].Position);
+        // 第二页第一个图标也铺在首格
+        Assert.Equal(new Point(76, 92), result.Placements[0].Position);
     }
 }
 

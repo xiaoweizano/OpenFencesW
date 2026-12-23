@@ -12,9 +12,10 @@ public static class FenceEngine
         others.Any(other => !ReferenceEquals(other, fence) && fence.Rect.Intersects(other.Rect));
 
     /// <summary>
-    /// 为被 Fence 压到的图标寻找让位空位(让位,见 GLOSSARY):
-    /// 从 <paramref name="from"/> 起向右逐网格步进,要求落在所有 Fence 之外、
-    /// 不与现有图标占位冲突(半个网格视为占用)、且不出主屏。
+    /// 为被 Fence 压到(或溢出)的图标寻找让位空位(让位,见 GLOSSARY):
+    /// 从 <paramref name="from"/> 所在网格起向右逐格找,要求落在所有 Fence 之外、
+    /// 不与现有图标占位冲突(半个网格视为占用)、且不出主屏。落点对齐系统图标网格
+    /// (<paramref name="gridOrigin"/> 相位),否则 Explorer snap 会再次造成振荡。
     /// 找不到时返回 null(图标保持原位)。
     /// </summary>
     public static Point? FindFreeSpot(
@@ -22,16 +23,27 @@ public static class FenceEngine
         IReadOnlyList<Fence> fences,
         Size cell,
         Size screen,
-        Point from)
+        Point from,
+        Point gridOrigin = default)
     {
-        int x = from.X;
-        int y = from.Y;
+        if (cell.Width <= 0 || cell.Height <= 0)
+            return null;
 
-        while (x + cell.Width <= screen.Width && y + cell.Height <= screen.Height)
+        int x = AlignUp(from.X, gridOrigin.X, cell.Width);
+        int y = AlignUp(from.Y, gridOrigin.Y, cell.Height);
+        int rowStartX = AlignUp(0, gridOrigin.X, cell.Width);
+
+        while (y + cell.Height <= screen.Height)
         {
             x += cell.Width;
-            var candidate = new Point(x, y);
+            if (x + cell.Width > screen.Width)
+            {
+                x = rowStartX;
+                y += cell.Height;
+                continue;
+            }
 
+            var candidate = new Point(x, y);
             bool inAnyFence = fences.Any(f => f.Rect.Contains(candidate));
             bool occupied = icons.Any(i =>
                 Math.Abs(i.Position.X - candidate.X) < cell.Width / 2 &&
@@ -39,15 +51,14 @@ public static class FenceEngine
 
             if (!inAnyFence && !occupied)
                 return candidate;
-
-            // 一行走到屏幕边缘,换下一行从头找
-            if (x + cell.Width > screen.Width)
-            {
-                x = 0;
-                y += cell.Height;
-            }
         }
 
         return null;
+    }
+
+    private static int AlignUp(int min, int origin, int step)
+    {
+        double k = Math.Ceiling((double)(min - origin) / step);
+        return origin + (int)k * step;
     }
 }
