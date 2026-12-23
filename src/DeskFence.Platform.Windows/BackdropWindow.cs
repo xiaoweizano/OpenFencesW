@@ -165,17 +165,28 @@ public sealed class BackdropWindow : IDisposable
         }
     }
 
-    private static void DrawOne(Graphics g, Fence fence, ThemeHelper.Palette palette)
+    private void DrawOne(Graphics g, Fence fence, ThemeHelper.Palette palette)
     {
         var rect = new Rectangle(fence.Rect.X, fence.Rect.Y, fence.Rect.Width, fence.Rect.Height);
-        using GraphicsPath path = CreateRoundedRect(rect, radius: 10);
+        using GraphicsPath path = CreateRoundedRect(rect, radius: 14);
 
-        // 现代感降级版亚克力:半透明面板 + 细高光边框,颜色随主题;标题文字由 FenceChromeWindow 渲染
+        // 墨玻璃:1:1 贴壁纸取样模糊层(圆角裁剪),再叠遮罩——玻璃真的透出壁纸
+        g.SetClip(path);
+        Bitmap sample = WallpaperSample.Get(_width, _height);
+        g.DrawImage(sample, rect, rect.X, rect.Y, rect.Width, rect.Height, GraphicsUnit.Pixel);
+        g.ResetClip();
+
         using var fill = new SolidBrush(palette.FenceFill);
         g.FillPath(fill, path);
 
-        using var border = new Pen(palette.FenceBorder);
-        g.DrawPath(border, path);
+        // 边光 + 上缘内高光
+        using var rim = new Pen(palette.FenceBorder, 1.6f);
+        g.DrawPath(rim, path);
+        using var highlight = new Pen(palette.InnerHighlight, 1f);
+        var inner = new Rectangle(rect.X + 1, rect.Y + 1, rect.Width - 2, rect.Height - 2);
+        using GraphicsPath innerPath = CreateRoundedRect(inner, radius: 13);
+        g.DrawPath(highlight, innerPath);
+        // 标题文字由 FenceChromeWindow 渲染,这里只画背景框,避免重影
     }
 
     private static GraphicsPath CreateRoundedRect(Rectangle rect, int radius)

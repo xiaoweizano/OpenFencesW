@@ -29,6 +29,7 @@ internal static class Program
     private static bool _exiting;
     private static bool _iconsHidden;
     private static List<(int Index, Point Position)>? _savedPositions;
+    private static List<(int Index, Point Position)>? _savedPositionsBeforeTest;
     private static Size _screen;
     private static Size _cell;
 
@@ -57,6 +58,7 @@ internal static class Program
         _cell = _icons.GetSpacing();
 
         _backdrop = BackdropWindow.CreateAndShow();
+        _backdrop.Theme = _settings.Theme;
         foreach (Fence fence in Fences)
             CreateChrome(fence);
         RenderBackdrop();
@@ -76,6 +78,18 @@ internal static class Program
         {
             Console.WriteLine("[selftest] 托盘菜单自测:1.5 秒后编程弹出菜单,1 秒后报告可见性并退出");
             _messageWindow.StartTimer(2, 1500);
+        }
+
+        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "paging")
+        {
+            Console.WriteLine("[selftest] 翻页自测:2.5 秒后把 10 个图标塞进第一个栅栏触发分页,3 秒后退出");
+            _messageWindow.StartTimer(4, 2500);
+        }
+
+        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "write")
+        {
+            Console.WriteLine("[selftest] 写入探针:1 秒后写一个图标到 (600,600),在 0ms/1s/3s 读回位置");
+            _messageWindow.StartTimer(4, 1000);
         }
 
         try
@@ -111,10 +125,75 @@ internal static class Program
             return;
         }
 
-        if (timerId == 3) // 自测:报告菜单可见性并退出
+        if (timerId == 4) // 自测:按模式执行探针或塞图标触发分页
+        {
+            _messageWindow?.StopTimer(4);
+            string? mode = Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST");
+
+            if (mode == "write" && _icons is not null)
+            {
+                DesktopIcon probe = _icons.GetAll()[0];
+                Console.WriteLine($"[selftest] 探针图标 [{probe.Index}]「{probe.Label}」原位 ({probe.Position.X},{probe.Position.Y})");
+                _icons.SetPosition(probe.Index, new Point(600, 600));
+                DesktopIcon immediate = _icons.GetAll()[probe.Index];
+                Console.WriteLine($"[selftest] 写后立即读 ({immediate.Position.X},{immediate.Position.Y})");
+                _savedPositionsBeforeTest = [(probe.Index, probe.Position)];
+                _messageWindow?.StartTimer(3, 3000);
+                return;
+            }
+
+            if (mode == "paging" && _icons is not null && Fences.Count > 0)
+            {
+                DesktopIcon[] icons = _icons.GetAll();
+                _savedPositionsBeforeTest = icons.Select(i => (i.Index, i.Position)).ToList();
+                Rect target = Fences[0].Rect;
+                int moved = 0;
+                foreach (DesktopIcon icon in icons)
+                {
+                    if (Fences.Any(f => f.Rect.Contains(icon.Position)))
+                        continue;
+                    int slot = moved % 3;
+                    _icons.SetPosition(icon.Index, new Point(
+                        target.X + Packing.DefaultPadding + slot * 20,
+                        target.Y + Packing.DefaultPadding + Packing.DefaultTitleBarHeight + (moved / 3) * 12));
+                    moved++;
+                    if (moved >= 10)
+                        break;
+                }
+
+                RearrangeAll();
+                var after = _icons.GetAll();
+                int inFence = after.Count(i => Fences[0].Rect.Contains(i.Position));
+                Console.WriteLine($"[selftest] 已塞入 {moved} 个图标;栅栏内 = {inFence},溢出 = {Fences[0].OverflowCount},容量 = {Packing.CapacityOf(Fences[0].Rect, _cell).Capacity}");
+                _messageWindow?.StartTimer(3, 6000); // 给外部截图留 5.5 秒窗口,之后恢复并退出
+            }
+
+            return;
+        }
+
+        if (timerId == 3) // 自测:报告结果、恢复图标原位并退出
         {
             _messageWindow?.StopTimer(3);
-            Console.WriteLine($"[selftest] 菜单可见 = {_tray?.MenuVisible}");
+            string? mode = Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST");
+
+            if (mode == "write" && _icons is not null && _savedPositionsBeforeTest is not null)
+            {
+                int probeIndex = _savedPositionsBeforeTest[0].Index;
+                DesktopIcon later = _icons.GetAll()[probeIndex];
+                Console.WriteLine($"[selftest] 3 秒后读 ({later.Position.X},{later.Position.Y})");
+            }
+            else if (mode == "paging" && Fences.Count > 0)
+            {
+                Console.WriteLine($"[selftest] 栅栏「{Fences[0].Name}」页数 = {Fences[0].TotalPages},当前页 = {Fences[0].CurrentPage + 1}");
+            }
+
+            if (_icons is not null && _savedPositionsBeforeTest is not null)
+            {
+                foreach ((int index, Point position) in _savedPositionsBeforeTest)
+                    _icons.SetPosition(index, position);
+                _savedPositionsBeforeTest = null;
+            }
+
             OnExit();
             return;
         }
@@ -163,6 +242,7 @@ internal static class Program
             if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome) && chrome.IsDragging)
                 continue;
 
+            // 全序 = 在场成员(矩形内)。溢出容量的成员保持原位不动(Explorer 不允许图标停在屏幕外)。
             IEnumerable<DesktopIcon> inside = icons.Where(i => fence.Rect.Contains(i.Position));
             List<DesktopIcon> members = (fence.SortMode == FenceSortMode.Name
                     ? inside.OrderBy(i => i.Label, StringComparer.CurrentCulture)
@@ -171,15 +251,14 @@ internal static class Program
                 .ToList();
 
             (_, _, int capacity) = Packing.CapacityOf(fence.Rect, _cell);
-            int totalPages = Math.Max(1, (members.Count + capacity - 1) / capacity);
-            fence.TotalPages = totalPages;
-            fence.CurrentPage = Math.Clamp(fence.CurrentPage, 0, totalPages - 1);
+            fence.TotalPages = Math.Max(1, (members.Count + capacity - 1) / capacity);
+            fence.CurrentPage = Math.Clamp(fence.CurrentPage, 0, fence.TotalPages - 1);
+            fence.OverflowCount = Math.Max(0, members.Count - capacity);
 
             List<DesktopIcon> pageMembers = members
                 .Skip(fence.CurrentPage * capacity)
                 .Take(capacity)
                 .ToList();
-            HashSet<int> pageIndexes = pageMembers.Select(m => m.Index).ToHashSet();
 
             Packing.Result result = Packing.Arrange(fence.Rect, _cell, pageMembers);
             foreach (Packing.Placement placement in result.Placements)
@@ -188,21 +267,11 @@ internal static class Program
                 if (icon.Position != placement.Position)
                     _icons.SetPosition(placement.IconIndex, placement.Position);
             }
-
-            // 其余页的成员暂存到屏外虚拟位置(翻页时再拉回,见 ADR 0002)
-            foreach (DesktopIcon icon in members)
-            {
-                if (!pageIndexes.Contains(icon.Index) && icon.Position != StashPoint)
-                    _icons.SetPosition(icon.Index, StashPoint);
-            }
         }
 
         foreach (FenceChromeWindow chrome in Chrome.Values)
-            chrome.UpdatePageDisplay();
+            chrome.UpdateOverflowBadge();
     }
-
-    /// <summary>非当前页成员的屏外暂存位置(与双击隐藏的 -32000 区分开)。</summary>
-    private static readonly Point StashPoint = new(-20000, -2000);
 
     private static void OnMoving(FenceChromeWindow chrome, int dx, int dy)
     {
@@ -332,7 +401,7 @@ internal static class Program
     private static void OnSettings()
     {
         bool autostart = Autostart.IsEnabled();
-        using var dialog = new SettingsDialog(_settings, autostart, SnapshotStore.HasSnapshot());
+        using var dialog = new SettingsDialog(_settings, autostart, SnapshotStore.HasSnapshot(), _settings.Theme);
         dialog.SnapshotSaveRequested += () =>
         {
             if (_icons is null)
@@ -487,16 +556,8 @@ internal static class Program
         chrome.ResizeCompleted += OnResizeCompleted;
         chrome.Renamed += (_, _) => Store.Save(Fences);
         chrome.SortModeToggled += OnSortModeToggled;
-        chrome.PageChangeRequested += OnPageChange;
         chrome.DeleteRequested += OnDelete;
         Chrome[fence.Id] = chrome;
-    }
-
-    private static void OnPageChange(FenceChromeWindow chrome, int delta)
-    {
-        Fence fence = chrome.FenceRef;
-        fence.CurrentPage = Math.Clamp(fence.CurrentPage + delta, 0, fence.TotalPages - 1);
-        RearrangeAll();
     }
 
     private static void OnSortModeToggled(FenceChromeWindow chrome)

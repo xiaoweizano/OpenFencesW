@@ -30,4 +30,8 @@ public sealed class Fence
     /// <summary>总页数(由排列引擎根据成员数与容量计算)。运行态,不持久化。</summary>
     [JsonIgnore]
     public int TotalPages { get; set; } = 1;
+
+    /// <summary>超出栅栏容量、保持原位未排入的成员数。运行态,由排列引擎每轮更新。</summary>
+    [JsonIgnore]
+    public int OverflowCount { get; set; }
 }

@@ -28,14 +28,41 @@ public static class ThemeHelper
         }
     }
 
-    /// <summary>栅栏各部位颜色。</summary>
+    /// <summary>栅栏各部位颜色(墨玻璃体系:壁纸取样模糊 + 遮罩 + 夜蓝强调)。</summary>
     public sealed class Palette
     {
+        /// <summary>玻璃遮罩(叠在壁纸取样模糊层之上)。</summary>
         public required Color FenceFill { get; init; }
+
+        /// <summary>栅栏边光(夜蓝)。</summary>
         public required Color FenceBorder { get; init; }
+
+        /// <summary>上缘 1px 白内高光。</summary>
+        public required Color InnerHighlight { get; init; }
+
+        /// <summary>标题条遮罩。</summary>
         public required Color TitleBarFill { get; init; }
+
+        /// <summary>标题条底边分隔。</summary>
+        public required Color TitleBarBorder { get; init; }
+
         public required Color TitleText { get; init; }
+
+        public required Color SecondaryText { get; init; }
+
+        /// <summary>唯一强调色(页码/勾选/按钮)。</summary>
+        public required Color Accent { get; init; }
+
+        /// <summary>边缘把手线(低透明度的强调色)。</summary>
         public required Color EdgeHandle { get; init; }
+
+        /// <summary>对话框窗体底色。</summary>
+        public required Color WindowBack { get; init; }
+
+        /// <summary>对话框卡片底色。</summary>
+        public required Color CardBack { get; init; }
+
+        public required Color CardBorder { get; init; }
     }
 
     public static Palette GetPalette(AppTheme theme)
@@ -44,21 +71,35 @@ public static class ThemeHelper
         {
             return new Palette
             {
-                FenceFill = Color.FromArgb(150, 250, 250, 252),
-                FenceBorder = Color.FromArgb(90, 255, 255, 255),
-                TitleBarFill = Color.FromArgb(235, 234, 236, 242),
-                TitleText = Color.FromArgb(235, 30, 30, 38),
-                EdgeHandle = Color.FromArgb(70, 255, 255, 255),
+                FenceFill = Color.FromArgb(105, 248, 250, 253),
+                FenceBorder = Color.FromArgb(190, 0, 120, 215),
+                InnerHighlight = Color.FromArgb(180, 255, 255, 255),
+                TitleBarFill = Color.FromArgb(200, 252, 253, 255),
+                TitleBarBorder = Color.FromArgb(60, 16, 24, 32),
+                TitleText = Color.FromArgb(235, 22, 32, 44),
+                SecondaryText = Color.FromArgb(190, 60, 72, 88),
+                Accent = Color.FromArgb(240, 0, 120, 215),
+                EdgeHandle = Color.FromArgb(150, 0, 120, 215),
+                WindowBack = Color.FromArgb(255, 244, 247, 251),
+                CardBack = Color.FromArgb(255, 255, 255, 255),
+                CardBorder = Color.FromArgb(70, 16, 24, 32),
             };
         }
 
         return new Palette
         {
-            FenceFill = Color.FromArgb(115, 18, 18, 22),
-            FenceBorder = Color.FromArgb(80, 255, 255, 255),
-            TitleBarFill = Color.FromArgb(160, 24, 24, 30),
-            TitleText = Color.FromArgb(230, 255, 255, 255),
-            EdgeHandle = Color.FromArgb(60, 255, 255, 255),
+            FenceFill = Color.FromArgb(125, 11, 15, 22),
+            FenceBorder = Color.FromArgb(210, 112, 205, 255),
+            InnerHighlight = Color.FromArgb(40, 255, 255, 255),
+            TitleBarFill = Color.FromArgb(150, 13, 18, 26),
+            TitleBarBorder = Color.FromArgb(45, 255, 255, 255),
+            TitleText = Color.FromArgb(235, 238, 243, 250),
+            SecondaryText = Color.FromArgb(185, 176, 190, 205),
+            Accent = Color.FromArgb(235, 112, 205, 255),
+            EdgeHandle = Color.FromArgb(150, 112, 205, 255),
+            WindowBack = Color.FromArgb(255, 17, 22, 30),
+            CardBack = Color.FromArgb(255, 28, 36, 46),
+            CardBorder = Color.FromArgb(70, 255, 255, 255),
         };
     }
 }

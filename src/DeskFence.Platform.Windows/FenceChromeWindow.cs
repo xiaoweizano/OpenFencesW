@@ -21,13 +21,12 @@ public sealed class FenceChromeWindow : IDisposable
     private const int EdgeHitPx = 7;
     private const int CornerHitPx = 14;
 
-    /// <summary>标题条右侧的翻页指示器总宽度:[‹][1/2][›] 三段,每段宽。</summary>
-    private const int PagerSegmentPx = 30;
-    private const int PagerWidthPx = PagerSegmentPx * 3;
+    /// <summary>标题条右侧溢出徽标宽度("+N")。</summary>
+    private const int BadgeWidthPx = 44;
 
     private enum DragMode
     {
-        None, Move, N, S, E, W, NE, SE, SW, NW, PagePrev, PageNext,
+        None, Move, N, S, E, W, NE, SE, SW, NW,
     }
 
     /// <summary>拖动/缩放回调节流间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
@@ -87,9 +86,6 @@ public sealed class FenceChromeWindow : IDisposable
 
     public event Action<FenceChromeWindow>? DeleteRequested;
 
-    /// <summary>用户点击翻页箭头(delta:-1 上一页 / +1 下一页)。</summary>
-    public event Action<FenceChromeWindow, int>? PageChangeRequested;
-
     public FenceChromeWindow(Fence fence, AppTheme theme)
     {
         _fence = fence;
@@ -141,18 +137,7 @@ public sealed class FenceChromeWindow : IDisposable
         switch (msg)
         {
             case NativeMethods.WM_LBUTTONDOWN:
-                var hit = ZoneAt(ClientCoordinates(lParam));
-                if (hit == DragMode.PagePrev)
-                {
-                    PageChangeRequested?.Invoke(this, -1);
-                    break;
-                }
-                if (hit == DragMode.PageNext)
-                {
-                    PageChangeRequested?.Invoke(this, +1);
-                    break;
-                }
-                BeginInteraction(hit);
+                BeginInteraction(ZoneAt(ClientCoordinates(lParam)));
                 break;
 
             case NativeMethods.WM_MOUSEMOVE:
@@ -254,16 +239,6 @@ public sealed class FenceChromeWindow : IDisposable
 
         if (y < TitleBarHeight)
         {
-            // 翻页指示器热区(仅多页时出现):[‹][页码][›]
-            if (_fence.TotalPages > 1 && x >= w - PagerWidthPx)
-            {
-                if (x >= w - PagerSegmentPx)
-                    return DragMode.PageNext;
-                if (x < w - PagerSegmentPx * 2)
-                    return DragMode.PagePrev;
-                return DragMode.Move;
-            }
-
             if (x < CornerHitPx)
                 return DragMode.NW;
             if (x >= w - CornerHitPx)
@@ -307,24 +282,23 @@ public sealed class FenceChromeWindow : IDisposable
             DragMode.E or DragMode.W => NativeMethods.IDC_SIZEWE,
             DragMode.NW or DragMode.SE => NativeMethods.IDC_SIZENWSE,
             DragMode.NE or DragMode.SW => NativeMethods.IDC_SIZENESW,
-            DragMode.PagePrev or DragMode.PageNext => 32649 /* IDC_HAND */,
             _ => NativeMethods.IDC_ARROW,
         };
         _ = NativeMethods.SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)idc));
     }
 
-    /// <summary>成员数/页码变化后由 App 调用;页码文本变化才重绘。</summary>
-    public void UpdatePageDisplay()
+    /// <summary>溢出数变化后由 App 调用;徽标文本变化才重绘。</summary>
+    public void UpdateOverflowBadge()
     {
-        string text = $"{_fence.CurrentPage + 1}/{_fence.TotalPages}";
-        if (text != _lastPageText)
+        string text = _fence.OverflowCount > 0 ? $"+{_fence.OverflowCount}" : string.Empty;
+        if (text != _lastBadgeText)
         {
-            _lastPageText = text;
+            _lastBadgeText = text;
             Draw();
         }
     }
 
-    private string _lastPageText = string.Empty;
+    private string _lastBadgeText = string.Empty;
 
     private static NativeMethods.POINT ClientCoordinates(IntPtr lParam) => new()
     {
@@ -339,7 +313,7 @@ public sealed class FenceChromeWindow : IDisposable
         using var menu = new System.Windows.Forms.ContextMenuStrip();
         _ = menu.Items.Add("重命名", null, (_, _) =>
         {
-            string? newName = PromptWindow.Show("重命名栅栏", _fence.Name);
+            string? newName = PromptWindow.Show("重命名栅栏", _fence.Name, _theme);
             if (!string.IsNullOrWhiteSpace(newName) && newName != _fence.Name)
             {
                 _fence.Name = newName;
@@ -366,41 +340,63 @@ public sealed class FenceChromeWindow : IDisposable
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            // 标题条(顶部圆角)
-            using (var titlePath = TopRoundedRect(new Rectangle(0, 0, _width, TitleBarHeight), radius: 10))
+            // 标题条(顶部圆角):深玻璃叠层 + 顶部白高光渐变,底边 1px 分隔
+            var titleRect = new Rectangle(0, 0, _width, TitleBarHeight);
+            using (var titlePath = TopRoundedRect(titleRect, radius: 14))
             using (var titleFill = new SolidBrush(palette.TitleBarFill))
             {
                 g.FillPath(titleFill, titlePath);
             }
 
-            using (var titleFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold))
-            using (var textBrush = new SolidBrush(palette.TitleText))
+            // 上缘内高光:顶部 20px 白色渐变(玻璃厚度感)
+            using (var gloss = new LinearGradientBrush(
+                new Rectangle(0, 0, _width, 20),
+                Color.FromArgb(45, 255, 255, 255),
+                Color.FromArgb(0, 255, 255, 255),
+                LinearGradientMode.Vertical))
+            using (var glossClip = TopRoundedRect(titleRect, radius: 14))
             {
-                g.DrawString(_fence.Name, titleFont, textBrush, 10, 4);
+                var old = g.Clip;
+                g.SetClip(glossClip);
+                g.FillRectangle(gloss, 0, 0, _width, 20);
+                g.Clip = old;
+            }
 
-                // 翻页指示器:[‹] 1/2 [›](仅多页时)
-                if (_fence.TotalPages > 1)
+            // 顶边夜蓝边光(与 backdrop 四边 rim 呼应;避开两端圆角弧区)
+            using (var rim = new Pen(palette.FenceBorder, 2f))
+            {
+                g.DrawLine(rim, 12, 1, _width - 12, 1);
+            }
+
+            g.DrawLine(
+                new Pen(palette.TitleBarBorder, 1f),
+                6, TitleBarHeight - 1, _width - 6, TitleBarHeight - 1);
+
+            using (var titleFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
+            using (var textBrush = new SolidBrush(palette.TitleText))
+            using (var accentBrush = new SolidBrush(palette.Accent))
+            {
+                g.DrawString(_fence.Name, titleFont, textBrush, 12, 4);
+
+                // 溢出徽标:+N(容量装不下的成员数,夜蓝提示该扩栅栏或整理了)
+                if (_fence.OverflowCount > 0)
                 {
-                    int w = _width;
-                    using var arrowFont = new Font("Segoe UI Symbol", 10f, FontStyle.Regular);
-                    g.DrawString("‹", arrowFont, textBrush, w - PagerWidthPx + 4, 2);
-                    g.DrawString("›", arrowFont, textBrush, w - PagerSegmentPx + 4, 2);
-                    var pageText = $"{_fence.CurrentPage + 1}/{_fence.TotalPages}";
-                    var size = g.MeasureString(pageText, titleFont);
-                    g.DrawString(pageText, titleFont, textBrush, w - PagerSegmentPx * 2 + (PagerSegmentPx - size.Width) / 2, 4);
+                    string badge = $"+{_fence.OverflowCount}";
+                    var size = g.MeasureString(badge, titleFont);
+                    g.DrawString(badge, titleFont, accentBrush, _width - size.Width - 14, 4);
                 }
             }
 
-            // 四边把手线 + 四角把手块(其余区域保持 alpha=0 自动穿透)
-            using var edge = new Pen(palette.EdgeHandle, 2f);
-            g.DrawLine(edge, 1, TitleBarHeight, 1, _height - 2);                 // 左
-            g.DrawLine(edge, _width - 1, TitleBarHeight, _width - 1, _height - 2); // 右
-            g.DrawLine(edge, 1, _height - 1, _width - 1, _height - 1);           // 底
-
-            using var corner = new SolidBrush(palette.EdgeHandle);
-            const int c = CornerHitPx;
-            g.FillRectangle(corner, 0, _height - c, c, c);                        // 左下
-            g.FillRectangle(corner, _width - c, _height - c, c, c);               // 右下
+            // 边缘把手:四角 L 形角标 + 四边细线(强调色低透明度;其余区域保持 alpha=0 自动穿透)
+            using var handle = new Pen(palette.EdgeHandle, 1.5f);
+            const int arm = 9;
+            g.DrawLine(handle, 1, _height - arm, 1, _height - 1);
+            g.DrawLine(handle, 1, _height - 1, arm, _height - 1);
+            g.DrawLine(handle, _width - 1, _height - arm, _width - 1, _height - 1);
+            g.DrawLine(handle, _width - arm, _height - 1, _width - 1, _height - 1);
+            g.DrawLine(handle, 1, TitleBarHeight, 1, TitleBarHeight + 8);
+            g.DrawLine(handle, _width - 1, TitleBarHeight, _width - 1, TitleBarHeight + 8);
+            g.DrawLine(handle, _width / 2 - 12, _height - 1, _width / 2 + 12, _height - 1);
         }
 
         Present(bitmap);

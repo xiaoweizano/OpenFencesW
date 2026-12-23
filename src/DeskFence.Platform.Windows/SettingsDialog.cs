@@ -3,8 +3,8 @@ using DeskFence.Core;
 namespace DeskFence.Platform.Windows;
 
 /// <summary>
-/// 设置窗口(WinForms):主题、开机自启、双击隐藏开关、快照备份/还原。
-/// ShowDialog 为模态弹出,确认后由调用方读属性应用。
+/// 设置窗口(WinForms 深色卡片):主题、开机自启、双击隐藏开关、快照备份/还原。
+/// 材质语言与栅栏一致(墨玻璃的对话框形态)。确认后由调用方读属性应用。
 /// </summary>
 public sealed class SettingsDialog : System.Windows.Forms.Form
 {
@@ -26,8 +26,10 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
 
     public bool HideIconsOnDoubleClick => _hideCheck.Checked;
 
-    public SettingsDialog(AppSettings settings, bool autostart, bool snapshotExists)
+    public SettingsDialog(AppSettings settings, bool autostart, bool snapshotExists, AppTheme theme)
     {
+        var palette = ThemeHelper.GetPalette(theme);
+
         SelectedTheme = settings.Theme;
         Text = "DeskFence 设置";
         FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
@@ -35,68 +37,38 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
         MinimizeBox = false;
         StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
         AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-        ClientSize = new System.Drawing.Size(340, 260);
+        Font = new System.Drawing.Font("Microsoft YaHei UI", 9.5f);
+        ClientSize = new System.Drawing.Size(356, 286);
+        BackColor = palette.WindowBack;
+        ForeColor = palette.TitleText;
 
-        var themeGroup = new System.Windows.Forms.GroupBox
-        {
-            Text = "主题",
-            Location = new System.Drawing.Point(12, 12),
-            Size = new System.Drawing.Size(316, 84),
-        };
+        var themeGroup = Section(theme, "主题", new System.Drawing.Point(14, 12), new System.Drawing.Size(328, 86));
         _systemRadio.Checked = settings.Theme == AppTheme.System;
         _lightRadio.Checked = settings.Theme == AppTheme.Light;
         _darkRadio.Checked = settings.Theme == AppTheme.Dark;
-        _systemRadio.Location = new System.Drawing.Point(16, 24);
-        _lightRadio.Location = new System.Drawing.Point(120, 24);
-        _darkRadio.Location = new System.Drawing.Point(196, 24);
-        _themeGroupControls = [_systemRadio, _lightRadio, _darkRadio];
-        foreach (System.Windows.Forms.Control control in _themeGroupControls)
-            themeGroup.Controls.Add(control);
+        _systemRadio.Location = new System.Drawing.Point(18, 28);
+        _lightRadio.Location = new System.Drawing.Point(128, 28);
+        _darkRadio.Location = new System.Drawing.Point(210, 28);
+        themeGroup.Controls.AddRange([_systemRadio, _lightRadio, _darkRadio]);
 
         _autostartCheck.Checked = autostart;
-        _autostartCheck.Location = new System.Drawing.Point(16, 108);
+        _autostartCheck.Location = new System.Drawing.Point(18, 112);
 
         _hideCheck.Checked = settings.HideIconsOnDoubleClick;
-        _hideCheck.Location = new System.Drawing.Point(16, 136);
+        _hideCheck.Location = new System.Drawing.Point(18, 142);
 
-        var snapshotGroup = new System.Windows.Forms.GroupBox
-        {
-            Text = snapshotExists ? "快照(已有备份)" : "快照(尚未备份)",
-            Location = new System.Drawing.Point(12, 166),
-            Size = new System.Drawing.Size(316, 52),
-        };
-        var saveButton = new System.Windows.Forms.Button
-        {
-            Text = "备份当前布局",
-            Location = new System.Drawing.Point(16, 20),
-            Size = new System.Drawing.Size(120, 26),
-        };
-        var restoreButton = new System.Windows.Forms.Button
-        {
-            Text = "还原上次备份",
-            Location = new System.Drawing.Point(180, 20),
-            Size = new System.Drawing.Size(120, 26),
-            Enabled = snapshotExists,
-        };
+        var snapshotGroup = Section(theme, snapshotExists ? "快照(已有备份)" : "快照(尚未备份)", new System.Drawing.Point(14, 178), new System.Drawing.Size(328, 60));
+        var saveButton = DialogButton(palette, "备份当前布局", new System.Drawing.Point(20, 24), new System.Drawing.Size(132, 30));
+        var restoreButton = DialogButton(palette, "还原上次备份", new System.Drawing.Point(182, 24), new System.Drawing.Size(132, 30));
+        restoreButton.Enabled = snapshotExists;
         saveButton.Click += (_, _) => SnapshotSaveRequested?.Invoke();
         restoreButton.Click += (_, _) => SnapshotRestoreRequested?.Invoke();
-        snapshotGroup.Controls.Add(saveButton);
-        snapshotGroup.Controls.Add(restoreButton);
+        snapshotGroup.Controls.AddRange([saveButton, restoreButton]);
 
-        var okButton = new System.Windows.Forms.Button
-        {
-            Text = "确定",
-            DialogResult = System.Windows.Forms.DialogResult.OK,
-            Location = new System.Drawing.Point(160, 224),
-            Size = new System.Drawing.Size(80, 28),
-        };
-        var cancelButton = new System.Windows.Forms.Button
-        {
-            Text = "取消",
-            DialogResult = System.Windows.Forms.DialogResult.Cancel,
-            Location = new System.Drawing.Point(248, 224),
-            Size = new System.Drawing.Size(80, 28),
-        };
+        var okButton = DialogButton(palette, "确定", new System.Drawing.Point(172, 248), new System.Drawing.Size(82, 30));
+        okButton.DialogResult = System.Windows.Forms.DialogResult.OK;
+        var cancelButton = DialogButton(palette, "取消", new System.Drawing.Point(260, 248), new System.Drawing.Size(82, 30));
+        cancelButton.DialogResult = System.Windows.Forms.DialogResult.Cancel;
 
         Controls.AddRange(
         [
@@ -106,7 +78,50 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
         CancelButton = cancelButton;
     }
 
-    private readonly System.Windows.Forms.RadioButton[] _themeGroupControls;
+    private static System.Windows.Forms.Panel Section(AppTheme theme, string title, System.Drawing.Point location, System.Drawing.Size size)
+    {
+        var palette = ThemeHelper.GetPalette(theme);
+        var panel = new System.Windows.Forms.Panel
+        {
+            Location = location,
+            Size = size,
+            BackColor = palette.WindowBack,
+        };
+        panel.Paint += (_, e) =>
+        {
+            using var border = new System.Drawing.Pen(palette.CardBorder, 1f);
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
+            e.Graphics.DrawRectangle(border, 0, 0, panel.Width - 1, panel.Height - 1);
+        };
+
+        var header = new System.Windows.Forms.Label
+        {
+            Text = title,
+            Location = new System.Drawing.Point(14, 4),
+            AutoSize = true,
+            ForeColor = palette.SecondaryText,
+            Font = new System.Drawing.Font("Microsoft YaHei UI", 8f),
+            BackColor = palette.WindowBack,
+        };
+        panel.Controls.Add(header);
+        return panel;
+    }
+
+    private static System.Windows.Forms.Button DialogButton(ThemeHelper.Palette palette, string text, System.Drawing.Point location, System.Drawing.Size size)
+    {
+        var button = new System.Windows.Forms.Button
+        {
+            Text = text,
+            Location = location,
+            Size = size,
+            FlatStyle = System.Windows.Forms.FlatStyle.Flat,
+            BackColor = palette.CardBack,
+            ForeColor = palette.TitleText,
+        };
+        button.FlatAppearance.BorderColor = palette.CardBorder;
+        button.FlatAppearance.MouseOverBackColor = palette.TitleBarFill;
+        return button;
+    }
 
     /// <summary>确定时收集主题选择。</summary>
     protected override void OnFormClosed(System.Windows.Forms.FormClosedEventArgs e)
