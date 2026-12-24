@@ -32,6 +32,28 @@ public static class DesktopShell
     /// <summary>窗口句柄是否仍有效(自测用:确认删除后窗口真的销毁)。</summary>
     public static bool IsWindowAlive(IntPtr hwnd) => NativeMethods.IsWindow(hwnd);
 
+    /// <summary>向窗口客户区坐标投递一次右键抬起消息(自测用:模拟标题条右键)。</summary>
+    public static void PostRightClick(IntPtr hwnd, int clientX, int clientY) =>
+        _ = NativeMethods.PostMessageW(hwnd, 0x0205 /* WM_RBUTTONUP */, IntPtr.Zero,
+            (IntPtr)(clientX | (clientY << 16)));
+
+    /// <summary>统计可见的 WinForms 弹层窗口(自测用:判断 ContextMenuStrip 是否弹出)。</summary>
+    public static int CountWinFormsPopupWindows()
+    {
+        int count = 0;
+        NativeMethods.EnumWindows((hWnd, _) =>
+        {
+            if (!NativeMethods.IsWindowVisible(hWnd))
+                return true;
+            var sb = new StringBuilder(64);
+            _ = NativeMethods.GetClassName(hWnd, sb, sb.Capacity);
+            if (sb.ToString().StartsWith("WindowsForms10", StringComparison.Ordinal))
+                count++;
+            return true;
+        }, IntPtr.Zero);
+        return count;
+    }
+
     /// <summary>找到桌面图标列表(SysListView32)。Explorer 未就绪或正在重启时返回 IntPtr.Zero。</summary>
     public static IntPtr FindDesktopListView()
     {

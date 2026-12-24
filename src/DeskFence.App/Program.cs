@@ -102,6 +102,12 @@ internal static class Program
             _messageWindow.StartTimer(4, 1200);
         }
 
+        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "chromemenu")
+        {
+            Console.WriteLine("[selftest] 标题条右键菜单自测:1.5 秒后向标题条投递右键,1 秒后统计 WinForms 弹层窗口");
+            _messageWindow.StartTimer(4, 1500);
+        }
+
         try
         {
             _mouseHook = new GlobalMouseHook();
@@ -151,6 +157,19 @@ internal static class Program
                 OnDelete(chrome);
                 Console.WriteLine($"[selftest] 建后栅栏数={before};删除后 Chrome={Chrome.Count},Fences={Fences.Count},窗口存活={DesktopShell.IsWindowAlive(hwnd)},json={Store.Load().Count}");
                 OnExit();
+                return;
+            }
+
+            if (mode == "chromemenu")
+            {
+                if (_icons is null)
+                    return;
+                Fence fence = Fences.Count > 0 ? Fences[0] : CreateFence("菜单测试栅栏");
+                FenceChromeWindow chrome = Chrome[fence.Id];
+                Console.WriteLine($"[selftest] 向「{fence.Name}」标题条(60,14)投递右键消息");
+                DesktopShell.PostRightClick(chrome.WindowHandle, 60, 14);
+                _savedPositionsBeforeTest = null;
+                _messageWindow?.StartTimer(3, 1000);
                 return;
             }
 
@@ -206,6 +225,13 @@ internal static class Program
                 int probeIndex = _savedPositionsBeforeTest[0].Index;
                 DesktopIcon later = _icons.GetAll()[probeIndex];
                 Console.WriteLine($"[selftest] 3 秒后读 ({later.Position.X},{later.Position.Y})");
+            }
+            else if (mode == "chromemenu")
+            {
+                int popups = DesktopShell.CountWinFormsPopupWindows();
+                Console.WriteLine($"[selftest] WinForms 弹层窗口数 = {popups}(>0 即右键菜单已弹出)");
+                if (Fences.Count > 0 && Chrome.TryGetValue(Fences[0].Id, out FenceChromeWindow? c) && Fences[0].Name == "菜单测试栅栏")
+                    OnDelete(c);
             }
             else if (mode == "paging" && Fences.Count > 0)
             {

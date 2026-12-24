@@ -21,12 +21,15 @@ public sealed class FenceChromeWindow : IDisposable
     private const int EdgeHitPx = 7;
     private const int CornerHitPx = 14;
 
+    /// <summary>标题条右上角"⋯"菜单按钮宽度。</summary>
+    private const int MenuButtonPx = 34;
+
     /// <summary>标题条右侧溢出徽标宽度("+N")。</summary>
     private const int BadgeWidthPx = 44;
 
     private enum DragMode
     {
-        None, Move, N, S, E, W, NE, SE, SW, NW,
+        None, Move, N, S, E, W, NE, SE, SW, NW, MenuButton,
     }
 
     /// <summary>拖动/缩放回调节流间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
@@ -138,7 +141,13 @@ public sealed class FenceChromeWindow : IDisposable
         switch (msg)
         {
             case NativeMethods.WM_LBUTTONDOWN:
-                BeginInteraction(ZoneAt(ClientCoordinates(lParam)));
+                var hit = ZoneAt(ClientCoordinates(lParam));
+                if (hit == DragMode.MenuButton)
+                {
+                    ShowMenu();
+                    break;
+                }
+                BeginInteraction(hit);
                 break;
 
             case NativeMethods.WM_MOUSEMOVE:
@@ -240,6 +249,9 @@ public sealed class FenceChromeWindow : IDisposable
 
         if (y < TitleBarHeight)
         {
+            // "⋯"菜单按钮:显式、可见、可点的入口(右键同样可用)
+            if (x >= w - MenuButtonPx)
+                return DragMode.MenuButton;
             if (x < CornerHitPx)
                 return DragMode.NW;
             if (x >= w - CornerHitPx)
@@ -283,6 +295,7 @@ public sealed class FenceChromeWindow : IDisposable
             DragMode.E or DragMode.W => NativeMethods.IDC_SIZEWE,
             DragMode.NW or DragMode.SE => NativeMethods.IDC_SIZENWSE,
             DragMode.NE or DragMode.SW => NativeMethods.IDC_SIZENESW,
+            DragMode.MenuButton => 32649 /* IDC_HAND */,
             _ => NativeMethods.IDC_ARROW,
         };
         _ = NativeMethods.SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)idc));
@@ -379,12 +392,20 @@ public sealed class FenceChromeWindow : IDisposable
             {
                 g.DrawString(_fence.Name, titleFont, textBrush, 12, 4);
 
+                // "⋯"菜单按钮(右上角,三圆点):栅栏编辑/重命名/排序/删除的显式入口
+                int buttonX = _width - MenuButtonPx;
+                using (var dot = new SolidBrush(palette.SecondaryText))
+                {
+                    for (int i = 0; i < 3; i++)
+                        g.FillEllipse(dot, buttonX + 8 + i * 7, TitleBarHeight / 2 - 2, 4, 4);
+                }
+
                 // 溢出徽标:+N(容量装不下的成员数,夜蓝提示该扩栅栏或整理了)
                 if (_fence.OverflowCount > 0)
                 {
                     string badge = $"+{_fence.OverflowCount}";
                     var size = g.MeasureString(badge, titleFont);
-                    g.DrawString(badge, titleFont, accentBrush, _width - size.Width - 14, 4);
+                    g.DrawString(badge, titleFont, accentBrush, buttonX - size.Width - 8, 4);
                 }
             }
 
