@@ -646,16 +646,39 @@ public sealed class FenceChromeWindow : IDisposable
                 g.DrawString(tip, tipFont, tipBrush, tipRect.X + 7, tipRect.Y + 3);
             }
 
-            // 空态引导(评审 F8):空栅栏告诉新用户它是干什么的
+            // 空态引导(评审 F8):按可用宽度自适应文案,小栅栏不溢出
             if (_fence.MemberCount == 0 && !_editMode && tip is null)
             {
                 using var hintFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular);
                 using var hintBrush = new SolidBrush(Color.FromArgb(150, palette.SecondaryText));
-                const string hint = "拖动图标到这里 · 右键标题条或点 ⋯ 可编辑";
-                var hintSize = g.MeasureString(hint, hintFont);
-                g.DrawString(hint, hintFont, hintBrush,
-                    (_width - hintSize.Width) / 2,
-                    TitleBarHeight + (_height - TitleBarHeight - hintSize.Height) / 2);
+                string[] candidates = ["拖动图标到这里 · 右键标题条或点 ⋯ 可编辑", "拖动图标到这里", "拖图标进来"];
+                string? hint = null;
+                foreach (string candidate in candidates)
+                {
+                    if (g.MeasureString(candidate, hintFont).Width <= _width - 24)
+                    {
+                        hint = candidate;
+                        break;
+                    }
+                }
+
+                if (hint is not null)
+                {
+                    var hintSize = g.MeasureString(hint, hintFont);
+                    g.DrawString(hint, hintFont, hintBrush,
+                        (_width - hintSize.Width) / 2,
+                        TitleBarHeight + (_height - TitleBarHeight - hintSize.Height) / 2);
+                }
+                else
+                {
+                    using var centered = new StringFormat
+                    {
+                        Alignment = StringAlignment.Center,
+                        LineAlignment = StringAlignment.Center,
+                    };
+                    g.DrawString("拖图标\n进来", hintFont, hintBrush,
+                        new RectangleF(0, TitleBarHeight, _width, _height - TitleBarHeight), centered);
+                }
             }
 
             // 边缘把手:四角 L 形角标 + 四边细线(强调色低透明度;其余区域保持 alpha=0 自动穿透)
