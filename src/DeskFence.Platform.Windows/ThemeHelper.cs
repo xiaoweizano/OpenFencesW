@@ -49,6 +49,9 @@ public static class ThemeHelper
         /// <summary>悬停高亮(深色主题用白、浅色主题用黑)。</summary>
         public required Color HoverColor { get; init; }
 
+        /// <summary>Alt 编辑态整面底色(此时栅栏不再是穿透区)。</summary>
+        public required Color EditModeFill { get; init; }
+
         public required Color TitleText { get; init; }
 
         public required Color SecondaryText { get; init; }
@@ -84,6 +87,7 @@ public static class ThemeHelper
                 Accent = Color.FromArgb(240, 0, 120, 215),
                 EdgeHandle = Color.FromArgb(150, 0, 120, 215),
                 HoverColor = Color.FromArgb(60, 0, 0, 0),
+                EditModeFill = Color.FromArgb(200, 250, 252, 255),
                 WindowBack = Color.FromArgb(255, 244, 247, 251),
                 CardBack = Color.FromArgb(255, 255, 255, 255),
                 CardBorder = Color.FromArgb(70, 16, 24, 32),
@@ -102,6 +106,7 @@ public static class ThemeHelper
             Accent = Color.FromArgb(235, 112, 205, 255),
             EdgeHandle = Color.FromArgb(150, 112, 205, 255),
             HoverColor = Color.FromArgb(30, 255, 255, 255),
+            EditModeFill = Color.FromArgb(200, 18, 24, 36),
             WindowBack = Color.FromArgb(255, 17, 22, 30),
             CardBack = Color.FromArgb(255, 28, 36, 46),
             CardBorder = Color.FromArgb(70, 255, 255, 255),

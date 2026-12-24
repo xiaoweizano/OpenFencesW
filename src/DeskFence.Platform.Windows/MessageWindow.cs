@@ -22,6 +22,13 @@ public sealed class MessageWindow : IDisposable
     /// <summary>自定义消息(WM_APP,携带 id)。在创建线程上触发——钩子等输入回调只应投递消息,重活在这里做。</summary>
     public event Action<long>? CustomPosted;
 
+    /// <summary>全局热键按下(携带注册 id)。在创建线程上触发。</summary>
+    public event Action<int>? HotKeyPressed;
+
+    /// <summary>注册全局热键(失败返回 false:组合被其他程序占用)。</summary>
+    public bool RegisterHotKey(int id, uint modifiers, uint virtualKey) =>
+        NativeMethods.RegisterHotKey(_hwnd, id, modifiers, virtualKey);
+
     public MessageWindow()
     {
         string className = $"DeskFenceMsg-{Guid.NewGuid():N}";
@@ -61,6 +68,8 @@ public sealed class MessageWindow : IDisposable
             TimerTick?.Invoke((long)wParam);
         else if (msg == NativeMethods.WM_APP)
             CustomPosted?.Invoke((long)wParam);
+        else if (msg == NativeMethods.WM_HOTKEY)
+            HotKeyPressed?.Invoke((int)wParam);
         else
             MessageReceived?.Invoke(msg, wParam, lParam);
 

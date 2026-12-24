@@ -43,7 +43,7 @@ public sealed class TrayIcon : IDisposable
     {
         _menu = new ContextMenuStrip();
         _ = _menu.Items.Add("新建栅栏", null, (_, _) => NewFenceRequested?.Invoke());
-        _ = _menu.Items.Add("一键整理桌面", null, (_, _) => AutoOrganizeRequested?.Invoke());
+        _ = _menu.Items.Add("整理游离图标(按类型)", null, (_, _) => AutoOrganizeRequested?.Invoke());
         var deleteMenu = new ToolStripMenuItem("删除栅栏");
         _deleteMenu = deleteMenu;
         _ = _menu.Items.Add(deleteMenu);
@@ -68,11 +68,35 @@ public sealed class TrayIcon : IDisposable
 
         _notifyIcon = new NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = CreateTrayIcon(),
             Text = "DeskFence",
             ContextMenuStrip = _menu,
             Visible = true,
         };
+    }
+
+    /// <summary>品牌托盘图标(评审 F19):夜蓝圆角栅栏 + 格栅,32px 自绘。</summary>
+    private static System.Drawing.Icon CreateTrayIcon()
+    {
+        using var bmp = new System.Drawing.Bitmap(32, 32);
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(System.Drawing.Color.Transparent);
+            using var pen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(92, 200, 255), 3f);
+            using var path = new System.Drawing.Drawing2D.GraphicsPath();
+            path.AddArc(3, 7, 10, 10, 180, 90);
+            path.AddArc(19, 7, 10, 10, 270, 90);
+            path.AddArc(19, 15, 10, 10, 0, 90);
+            path.AddArc(3, 15, 10, 10, 90, 90);
+            path.CloseFigure();
+            g.DrawPath(pen, path);
+            g.DrawLine(pen, 8, 16, 14, 16);
+            g.DrawLine(pen, 18, 16, 24, 16);
+            g.DrawLine(pen, 16, 7, 16, 25);
+        }
+
+        return System.Drawing.Icon.FromHandle(bmp.GetHicon());
     }
 
     public void Dispose()

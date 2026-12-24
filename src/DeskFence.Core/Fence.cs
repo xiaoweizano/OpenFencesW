@@ -34,4 +34,8 @@ public sealed class Fence
     /// <summary>超出栅栏容量、保持原位未排入的成员数。运行态,由排列引擎每轮更新。</summary>
     [JsonIgnore]
     public int OverflowCount { get; set; }
+
+    /// <summary>矩形内成员数(空态引导文案用)。运行态,由排列引擎每轮更新。</summary>
+    [JsonIgnore]
+    public int MemberCount { get; set; }
 }

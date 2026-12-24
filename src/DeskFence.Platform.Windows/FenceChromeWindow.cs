@@ -171,6 +171,24 @@ public sealed class FenceChromeWindow : IDisposable
                 ShowMenu();
                 break;
 
+            case NativeMethods.WM_CTLCOLOREDIT: // 内联编辑框配色
+            {
+                var palette = ThemeHelper.GetPalette(Theme);
+                uint textColor = ColorRef(palette.TitleText);
+                uint backColor = ColorRef(palette.WindowBack);
+                _ = NativeMethods.SetTextColor(wParam, textColor);
+                _ = NativeMethods.SetBkColor(wParam, backColor);
+                _ = NativeMethods.SetBkMode(wParam, 1 /* TRANSPARENT */);
+                if (_editBrush == IntPtr.Zero || _editBrushColor != backColor)
+                {
+                    if (_editBrush != IntPtr.Zero)
+                        _ = NativeMethods.DeleteObject(_editBrush);
+                    _editBrush = NativeMethods.CreateSolidBrush(backColor);
+                    _editBrushColor = backColor;
+                }
+                return _editBrush;
+            }
+
             case 0x0020 /* WM_SETCURSOR */ when hWnd == wParam
                 && ((long)lParam & 0xFFFF) == 1 /* HTCLIENT */:
                 UpdateHoverZone();
@@ -290,7 +308,8 @@ public sealed class FenceChromeWindow : IDisposable
         if (x >= w - EdgeHitPx)
             return DragMode.E;
 
-        return DragMode.None;
+        // 编辑态(Alt):整面成为可交互对象;常态:中部穿透
+        return _editMode ? DragMode.Move : DragMode.None;
     }
 
     private void UpdateHoverZone()
@@ -333,6 +352,113 @@ public sealed class FenceChromeWindow : IDisposable
 
     private string _lastBadgeText = string.Empty;
 
+    // ---- 内联命名(标题条上的 EDIT 子窗口) ----
+    private IntPtr _editHwnd;
+    private NativeMethods.WNDPROC? _editProcDelegate;
+    private IntPtr _oldEditProc;
+    private IntPtr _editBrush;
+    private uint _editBrushColor;
+
+    // ---- Alt 编辑态:整面浮现为可编辑对象(评审 F1/F2 的"两者结合"方案) ----
+    private bool _editMode;
+
+    /// <summary>编辑态:玻璃面不再隐形——整面可交互(右键菜单/拖动),把手点亮。由 App 随 Alt 键切换。</summary>
+    public bool EditMode
+    {
+        get => _editMode;
+        set
+        {
+            if (_editMode == value)
+                return;
+            _editMode = value;
+            Draw();
+        }
+    }
+
+    /// <summary>进入内联命名:标题条原位出现输入框,Enter/失焦确认,Esc 取消。</summary>
+    public void BeginInlineEdit()
+    {
+        if (_editHwnd != IntPtr.Zero)
+            return;
+
+        const uint wsChild = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE;
+        const uint wsBorder = 0x00800000;
+        const uint esAutoHScroll = 0x0080;
+        int editWidth = Math.Max(60, _width - MenuButtonPx - 24);
+        _editHwnd = NativeMethods.CreateWindowExW(0, "EDIT", _fence.Name, wsChild | wsBorder | esAutoHScroll,
+            12, 3, editWidth, 22, _hwnd, (IntPtr)1, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
+        if (_editHwnd == IntPtr.Zero)
+            return;
+
+        IntPtr font = NativeMethods.GetStockObject(NativeMethods.DEFAULT_GUI_FONT);
+        _ = NativeMethods.SendMessage(_editHwnd, NativeMethods.WM_SETFONT, font, (IntPtr)1);
+
+        _editProcDelegate = EditProc;
+        _oldEditProc = NativeMethods.SetWindowLongPtrW(_editHwnd, NativeMethods.GWLP_WNDPROC,
+            Marshal.GetFunctionPointerForDelegate(_editProcDelegate));
+
+        _ = NativeMethods.SendMessage(_editHwnd, NativeMethods.EM_SETSEL, IntPtr.Zero, (IntPtr)(-1));
+        _ = NativeMethods.SetForegroundWindow(_hwnd);
+        _ = NativeMethods.SetFocus(_editHwnd);
+    }
+
+    private IntPtr EditProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == NativeMethods.WM_KEYDOWN)
+        {
+            if ((long)wParam == NativeMethods.VK_RETURN)
+            {
+                CommitEdit();
+                return IntPtr.Zero;
+            }
+            if ((long)wParam == NativeMethods.VK_ESCAPE)
+            {
+                CancelEdit();
+                return IntPtr.Zero;
+            }
+        }
+        else if (msg == 0x0008 /* WM_KILLFOCUS */)
+        {
+            CommitEdit();
+            return IntPtr.Zero;
+        }
+
+        return NativeMethods.CallWindowProcW(_oldEditProc, hWnd, msg, wParam, lParam);
+    }
+
+    private void CommitEdit()
+    {
+        if (_editHwnd == IntPtr.Zero)
+            return;
+
+        var sb = new System.Text.StringBuilder(256);
+        _ = NativeMethods.GetWindowTextW(_editHwnd, sb, sb.Capacity);
+        string text = sb.ToString().Trim();
+        DestroyEdit();
+
+        if (!string.IsNullOrWhiteSpace(text) && text != _fence.Name)
+        {
+            _fence.Name = text;
+            Draw();
+            Renamed?.Invoke(this, text);
+        }
+    }
+
+    private void CancelEdit() => DestroyEdit();
+
+    private void DestroyEdit()
+    {
+        if (_editHwnd == IntPtr.Zero)
+            return;
+        IntPtr hwnd = _editHwnd;
+        _editHwnd = IntPtr.Zero;
+        _ = NativeMethods.DestroyWindow(hwnd);
+        _editProcDelegate = null;
+        _oldEditProc = IntPtr.Zero;
+    }
+
+    private static uint ColorRef(Color c) => (uint)(c.R | (c.G << 8) | (c.B << 16));
+
     private static NativeMethods.POINT ClientCoordinates(IntPtr lParam) => new()
     {
         X = (short)((long)lParam & 0xFFFF),
@@ -344,16 +470,7 @@ public sealed class FenceChromeWindow : IDisposable
         // WinForms ContextMenuStrip 自带前台激活处理,且 Show 为非模态弹出——
         // 与 TrayIcon 同理,避免手写 TrackPopupMenu 的"弹出即消失"坑。
         using var menu = new System.Windows.Forms.ContextMenuStrip();
-        _ = menu.Items.Add("重命名", null, (_, _) =>
-        {
-            string? newName = PromptWindow.Show("重命名栅栏", _fence.Name, _theme);
-            if (!string.IsNullOrWhiteSpace(newName) && newName != _fence.Name)
-            {
-                _fence.Name = newName;
-                Draw();
-                Renamed?.Invoke(this, newName);
-            }
-        });
+        _ = menu.Items.Add("重命名", null, (_, _) => BeginInlineEdit());
         var entryItem = new System.Windows.Forms.ToolStripMenuItem("按加入时间排序")
         {
             Checked = _fence.SortMode == FenceSortMode.EntryOrder,
@@ -391,11 +508,26 @@ public sealed class FenceChromeWindow : IDisposable
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            // 标题条(顶部圆角):深玻璃叠层 + 顶部白高光渐变,底边 1px 分隔
+            // 编辑态(Alt):整面浮现为可编辑对象,不再是穿透区
+            if (_editMode)
+            {
+                using var fullPath = CreateRoundedRect(new Rectangle(0, 0, _width, _height), radius: 14);
+                using var fullFill = new SolidBrush(palette.EditModeFill);
+                g.FillPath(fullFill, fullPath);
+            }
+
+            // 标题条(顶部圆角):壁纸取样模糊打底(与栅栏同材质,评审 F13)+ 遮罩 + 顶部白高光渐变
             var titleRect = new Rectangle(0, 0, _width, TitleBarHeight);
             using (var titlePath = TopRoundedRect(titleRect, radius: 14))
-            using (var titleFill = new SolidBrush(palette.TitleBarFill))
             {
+                var sample = WallpaperSample.Get(
+                    NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSCREEN),
+                    NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN));
+                g.SetClip(titlePath);
+                g.DrawImage(sample, titleRect, _fence.Rect.X, _fence.Rect.Y, _width, TitleBarHeight, System.Drawing.GraphicsUnit.Pixel);
+                g.ResetClip();
+
+                using var titleFill = new SolidBrush(palette.TitleBarFill);
                 g.FillPath(titleFill, titlePath);
             }
 
@@ -481,6 +613,18 @@ public sealed class FenceChromeWindow : IDisposable
                 }
             }
 
+            // 空态引导(评审 F8):空栅栏告诉新用户它是干什么的
+            if (_fence.MemberCount == 0 && !_editMode)
+            {
+                using var hintFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular);
+                using var hintBrush = new SolidBrush(Color.FromArgb(150, palette.SecondaryText));
+                const string hint = "拖动图标到这里 · 右键标题条或点 ⋯ 可编辑";
+                var hintSize = g.MeasureString(hint, hintFont);
+                g.DrawString(hint, hintFont, hintBrush,
+                    (_width - hintSize.Width) / 2,
+                    TitleBarHeight + (_height - TitleBarHeight - hintSize.Height) / 2);
+            }
+
             // 边缘把手:四角 L 形角标 + 四边细线(强调色低透明度;其余区域保持 alpha=0 自动穿透)
             using var handle = new Pen(palette.EdgeHandle, 1.5f);
             const int arm = 9;
@@ -549,11 +693,29 @@ public sealed class FenceChromeWindow : IDisposable
         return path;
     }
 
+    private static GraphicsPath CreateRoundedRect(Rectangle rect, int radius)
+    {
+        var path = new GraphicsPath();
+        int d = radius * 2;
+        path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+        path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
     public void Dispose()
     {
         if (_disposed)
             return;
         _disposed = true;
+        DestroyEdit();
+        if (_editBrush != IntPtr.Zero)
+        {
+            _ = NativeMethods.DeleteObject(_editBrush);
+            _editBrush = IntPtr.Zero;
+        }
         _ = NativeMethods.DestroyWindow(_hwnd);
     }
 }

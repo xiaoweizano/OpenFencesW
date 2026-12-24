@@ -38,7 +38,7 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
         StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
         AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
         Font = new System.Drawing.Font("Microsoft YaHei UI", 9.5f);
-        ClientSize = new System.Drawing.Size(356, 286);
+        ClientSize = new System.Drawing.Size(356, 342);
         BackColor = palette.WindowBack;
         ForeColor = palette.TitleText;
 
@@ -52,12 +52,15 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
         themeGroup.Controls.AddRange([_systemRadio, _lightRadio, _darkRadio]);
 
         _autostartCheck.Checked = autostart;
-        _autostartCheck.Location = new System.Drawing.Point(18, 112);
+        _autostartCheck.Location = new System.Drawing.Point(18, 108);
 
+        var autostartHint = HintLabel(palette, "开机后自动启动 DeskFence", new System.Drawing.Point(38, 130));
         _hideCheck.Checked = settings.HideIconsOnDoubleClick;
-        _hideCheck.Location = new System.Drawing.Point(18, 142);
+        _hideCheck.Location = new System.Drawing.Point(18, 152);
+        var hideHint = HintLabel(palette, "隐藏后可再次双击桌面空白恢复;热键 Ctrl+Alt+H", new System.Drawing.Point(38, 174));
+        var hotkeyHint = HintLabel(palette, "热键:Ctrl+Alt+O 整理游离图标 · 按住 Alt 显示栅栏编辑态", new System.Drawing.Point(18, 280));
 
-        var snapshotGroup = Section(theme, snapshotExists ? "快照(已有备份)" : "快照(尚未备份)", new System.Drawing.Point(14, 178), new System.Drawing.Size(328, 60));
+        var snapshotGroup = Section(theme, snapshotExists ? "快照(已有备份)" : "快照(尚未备份)", new System.Drawing.Point(14, 198), new System.Drawing.Size(328, 60));
         var saveButton = DialogButton(palette, "备份当前布局", new System.Drawing.Point(20, 24), new System.Drawing.Size(132, 30));
         var restoreButton = DialogButton(palette, "还原上次备份", new System.Drawing.Point(182, 24), new System.Drawing.Size(132, 30));
         restoreButton.Enabled = snapshotExists;
@@ -65,18 +68,27 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
         restoreButton.Click += (_, _) => SnapshotRestoreRequested?.Invoke();
         snapshotGroup.Controls.AddRange([saveButton, restoreButton]);
 
-        var okButton = DialogButton(palette, "确定", new System.Drawing.Point(172, 248), new System.Drawing.Size(82, 30));
+        var okButton = DialogButton(palette, "确定", new System.Drawing.Point(172, 304), new System.Drawing.Size(82, 30));
         okButton.DialogResult = System.Windows.Forms.DialogResult.OK;
-        var cancelButton = DialogButton(palette, "取消", new System.Drawing.Point(260, 248), new System.Drawing.Size(82, 30));
+        var cancelButton = DialogButton(palette, "取消", new System.Drawing.Point(260, 304), new System.Drawing.Size(82, 30));
         cancelButton.DialogResult = System.Windows.Forms.DialogResult.Cancel;
 
         Controls.AddRange(
         [
-            themeGroup, _autostartCheck, _hideCheck, snapshotGroup, okButton, cancelButton,
+            themeGroup, _autostartCheck, autostartHint, _hideCheck, hideHint, snapshotGroup, hotkeyHint, okButton, cancelButton,
         ]);
         AcceptButton = okButton;
         CancelButton = cancelButton;
     }
+
+    private static System.Windows.Forms.Label HintLabel(ThemeHelper.Palette palette, string text, System.Drawing.Point location) => new()
+    {
+        Text = text,
+        Location = location,
+        AutoSize = true,
+        ForeColor = palette.SecondaryText,
+        Font = new System.Drawing.Font("Microsoft YaHei UI", 8f),
+    };
 
     private static System.Windows.Forms.Panel Section(AppTheme theme, string title, System.Drawing.Point location, System.Drawing.Size size)
     {

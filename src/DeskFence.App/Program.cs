@@ -34,6 +34,7 @@ internal static class Program
     private static Point _creatingStart;
     private static Rect? _selectionRect;
     private static long _lastSelectionRender;
+    private static bool _altState;
 
     private enum DragState
     {
@@ -93,6 +94,10 @@ internal static class Program
         _messageWindow.StartTimer(1, 500);
         _messageWindow.TimerTick += OnTimerTick;
         _messageWindow.CustomPosted += OnCustomPosted;
+        _messageWindow.HotKeyPressed += OnHotKey;
+        bool hotkeyOrganize = _messageWindow.RegisterHotKey(1, 0x0003 /* Ctrl+Alt */, 0x4F /* O */);
+        bool hotkeyHide = _messageWindow.RegisterHotKey(2, 0x0003 /* Ctrl+Alt */, 0x48 /* H */);
+        Console.WriteLine($"[热键] Ctrl+Alt+O 整理={hotkeyOrganize} Ctrl+Alt+H 隐藏/恢复={hotkeyHide}");
 
         if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "menu")
         {
@@ -155,6 +160,7 @@ internal static class Program
         catch (Win32Exception ex)
         {
             Console.WriteLine($"鼠标钩子不可用(双击隐藏/拖动建栅栏失效):{ex.Message}");
+            _tray?.ShowBalloon("鼠标钩子安装失败:双击隐藏与拖动建栅栏不可用(其他功能正常)。");
         }
 
         Console.WriteLine("DeskFence 运行中:托盘菜单可新建栅栏/打开设置;拖动标题栏移动,拖边缘缩放,右键重命名/排序/删除。");
@@ -172,6 +178,18 @@ internal static class Program
 
     private static void OnTimerTick(long timerId)
     {
+        // Alt 编辑态:按住 Alt 所有栅栏整体浮现为可编辑对象(每 tick 查询,500ms 延迟可接受)
+        if (timerId == 1)
+        {
+            bool altDown = DesktopShell.IsAltDown();
+            if (altDown != _altState)
+            {
+                _altState = altDown;
+                foreach (FenceChromeWindow chrome in Chrome.Values)
+                    chrome.EditMode = altDown;
+            }
+        }
+
         if (timerId == 2) // 自测:编程弹出托盘菜单
         {
             _messageWindow?.StopTimer(2);
@@ -384,6 +402,7 @@ internal static class Program
             fence.TotalPages = Math.Max(1, (members.Count + capacity - 1) / capacity);
             fence.CurrentPage = Math.Clamp(fence.CurrentPage, 0, fence.TotalPages - 1);
             fence.OverflowCount = Math.Max(0, members.Count - capacity);
+            fence.MemberCount = members.Count;
 
             List<DesktopIcon> pageMembers = members
                 .Skip(fence.CurrentPage * capacity)
@@ -549,6 +568,23 @@ internal static class Program
             return;
         }
 
+        int apps = plan.Count(p => p.category == IconCategory.App);
+        int folders = plan.Count(p => p.category == IconCategory.Folder);
+        int files = plan.Count(p => p.category == IconCategory.File);
+        int newFences = new[] { AutoGroup.AppsFenceName, AutoGroup.FoldersFenceName, AutoGroup.FilesFenceName }
+            .Count(n => !Fences.Any(f => f.Name == n));
+
+        // 报价确认制(评审问题 3):先预告将要发生什么,确认后才执行
+        string offer =
+            $"将收纳 {plan.Count} 个游离图标:\n应用 {apps} / 文件夹 {folders} / 文件 {files}\n" +
+            (newFences > 0 ? $"并新建 {newFences} 个栅栏(应用 / 文件夹 / 文件)\n" : string.Empty) +
+            (unmatched > 0 ? $"无法识别 {unmatched} 个(保持原位)\n" : string.Empty) +
+            "\n整理前自动备份当前布局,可在 设置→快照 还原。\n确认整理?";
+        var answer = System.Windows.Forms.MessageBox.Show(offer, "一键整理",
+            System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Question);
+        if (answer != System.Windows.Forms.DialogResult.Yes)
+            return;
+
         // F18:整理前自动备份当前布局(可回退)
         SnapshotStore.Save(icons.ToDictionary(i => i.Label, i => i.Position));
 
@@ -578,9 +614,6 @@ internal static class Program
         RenderBackdrop();
         RearrangeAll();
 
-        int apps = plan.Count(p => p.category == IconCategory.App);
-        int folders = plan.Count(p => p.category == IconCategory.Folder);
-        int files = plan.Count(p => p.category == IconCategory.File);
         string report = $"已收纳 {plan.Count} 个图标(应用 {apps} / 文件夹 {folders} / 文件 {files})。整理前布局已自动备份,可在 设置→快照 还原。";
         _tray?.ShowBalloon(report);
         Console.WriteLine($"[一键整理] {report} 未识别 {unmatched} 个保持原位");
@@ -609,17 +642,11 @@ internal static class Program
         PromptNaming(fence);
     }
 
-    /// <summary>新建后自动弹命名框(取消/清空则保留默认名)。</summary>
+    /// <summary>新建后进入标题条内联命名(Enter/失焦确认、Esc 保留默认名)。</summary>
     private static void PromptNaming(Fence fence)
     {
-        string? name = PromptWindow.Show("命名栅栏", fence.Name, _settings.Theme);
-        if (!string.IsNullOrWhiteSpace(name) && name != fence.Name)
-        {
-            fence.Name = name;
-            if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome))
-                chrome.RefreshTitle();
-            Store.Save(Fences);
-        }
+        if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome))
+            chrome.BeginInlineEdit();
     }
 
     private static void OnPauseToggled()
@@ -808,6 +835,14 @@ internal static class Program
     }
 
     /// <summary>消费钩子投递的拖动事件(主循环):预览与创建。钩子回调只记坐标,不做任何重活。</summary>
+    private static void OnHotKey(int id)
+    {
+        if (id == 1)
+            OnAutoOrganize();
+        else if (id == 2)
+            OnDesktopDoubleClicked(0, 0);
+    }
+
     private static void OnCustomPosted(long id)
     {
         if (id != 1)

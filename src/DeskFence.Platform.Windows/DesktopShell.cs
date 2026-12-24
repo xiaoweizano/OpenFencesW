@@ -37,6 +37,10 @@ public static class DesktopShell
         _ = NativeMethods.PostMessageW(hwnd, 0x0205 /* WM_RBUTTONUP */, IntPtr.Zero,
             (IntPtr)(clientX | (clientY << 16)));
 
+    /// <summary>Alt 键当前是否按下(Alt 编辑态:栅栏整体浮现为可编辑对象)。</summary>
+    public static bool IsAltDown() =>
+        (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) != 0;
+
     /// <summary>统计可见的 WinForms 弹层窗口(自测用:判断 ContextMenuStrip 是否弹出)。</summary>
     public static int CountWinFormsPopupWindows()
     {
