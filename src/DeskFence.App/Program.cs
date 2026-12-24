@@ -502,7 +502,21 @@ internal static class Program
         Fence fence = CreateFence($"栅栏 {Fences.Count + 1}");
         RenderBackdrop();
         Store.Save(Fences);
-        RearrangeAll(); // 框内图标立即收纳压紧分页(位置制:落进矩形即成员)
+        RearrangeAll(); // 框内图标立即收纳压紧(位置制:落进矩形即成员)
+        PromptNaming(fence);
+    }
+
+    /// <summary>新建后自动弹命名框(取消/清空则保留默认名)。</summary>
+    private static void PromptNaming(Fence fence)
+    {
+        string? name = PromptWindow.Show("命名栅栏", fence.Name, _settings.Theme);
+        if (!string.IsNullOrWhiteSpace(name) && name != fence.Name)
+        {
+            fence.Name = name;
+            if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome))
+                chrome.RefreshTitle();
+            Store.Save(Fences);
+        }
     }
 
     private static void OnPauseToggled()
@@ -751,6 +765,7 @@ internal static class Program
         Store.Save(Fences);
         RearrangeAll(); // 位置制:框内图标立即收纳压紧
         Console.WriteLine($"[拖动建栅栏] 已在 ({rect.X},{rect.Y}) 创建 {rect.Width}x{rect.Height} 的栅栏");
+        PromptNaming(Fences[^1]);
     }
 
     private static Rect NormalizeRect(Point a, Point b) =>

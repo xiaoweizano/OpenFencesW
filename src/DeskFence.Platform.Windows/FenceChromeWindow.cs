@@ -319,6 +319,9 @@ public sealed class FenceChromeWindow : IDisposable
         }
     }
 
+    /// <summary>外部修改了栅栏名(如创建后自动命名)时刷新标题条。</summary>
+    public void RefreshTitle() => Draw();
+
     private string _lastBadgeText = string.Empty;
 
     private static NativeMethods.POINT ClientCoordinates(IntPtr lParam) => new()
@@ -411,8 +414,8 @@ public sealed class FenceChromeWindow : IDisposable
                 g.FillRectangle(hot, _width - CornerHitPx, _height - CornerHitPx, CornerHitPx, CornerHitPx); // 右下角
             }
 
-            // 悬停高亮:鼠标当前所在交互区给出反馈
-            using (var hover = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
+            // 悬停高亮:鼠标当前所在交互区给出反馈(浅色主题用深色调、深色主题用白色调)
+            using (var hover = new SolidBrush(palette.HoverColor))
             {
                 switch (_hoverZone)
                 {
@@ -436,7 +439,7 @@ public sealed class FenceChromeWindow : IDisposable
 
             // "⋯"菜单按钮(右上角,三圆点):栅栏编辑/重命名/排序/删除的显式入口
                 int buttonX = _width - MenuButtonPx;
-                using (var dot = new SolidBrush(palette.SecondaryText))
+                using (var dot = new SolidBrush(palette.TitleText))
                 {
                     for (int i = 0; i < 3; i++)
                         g.FillEllipse(dot, buttonX + 8 + i * 7, TitleBarHeight / 2 - 2, 4, 4);
