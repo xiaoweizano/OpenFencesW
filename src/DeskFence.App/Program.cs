@@ -86,8 +86,8 @@ internal static class Program
         _tray.PauseToggled += OnPauseToggled;
         _tray.SettingsRequested += OnSettings;
         _tray.ExitRequested += OnExit;
-        _tray.DeleteFencesRequested += () => Fences.Select(f => f.Name).ToList();
-        _tray.DeleteFenceRequested += OnDeleteFenceByName;
+        _tray.DeleteFencesRequested += () => Fences.Select(f => (f.Id, f.Name)).ToList();
+        _tray.DeleteFenceRequested += OnDeleteFenceById;
 
         _messageWindow = new MessageWindow();
         _messageWindow.StartTimer(1, 500);
@@ -433,12 +433,57 @@ internal static class Program
         Fence fence = chrome.FenceRef;
 
         if (FenceEngine.OverlapsAny(fence, Fences))
+        {
             fence.Rect = chrome.DragStartRect; // 禁止重叠(见共识):撞上即回弹
+            _tray?.ShowBalloon("栅栏不能与其他栅栏重叠,已回到原位。");
+        }
 
+        // F7 成员跟随(位置制承诺,ADR 0002/GLOSSARY):拖动前矩形内的成员按位移量平移。
+        // 写入的任意坐标随后由 RearrangeAll 对齐系统网格(防 snap 振荡)。
+        if (_icons is not null)
+        {
+            Rect start = chrome.DragStartRect;
+            int dx = fence.Rect.X - start.X;
+            int dy = fence.Rect.Y - start.Y;
+            if (dx != 0 || dy != 0)
+            {
+                foreach (DesktopIcon icon in _icons.GetAll())
+                {
+                    if (start.Contains(icon.Position))
+                        _icons.SetPosition(icon.Index, new Point(icon.Position.X + dx, icon.Position.Y + dy));
+                }
+            }
+        }
+
+        PushAwayLooseIcons(fence.Rect);
         chrome.MoveTo(fence.Rect);
         RenderBackdrop();
         Store.Save(Fences);
         RearrangeAll();
+    }
+
+    /// <summary>评审 F14 让位:把栅栏视觉矩形(上缘扩一行,含标题条上方)压到的游离图标推到最近空网格位。</summary>
+    private static void PushAwayLooseIcons(Rect fenceRect)
+    {
+        if (_icons is null)
+            return;
+
+        var visual = new Rect(fenceRect.X, fenceRect.Y - _cell.Height, fenceRect.Width, fenceRect.Height + _cell.Height);
+        DesktopIcon[] icons = _icons.GetAll();
+        var snapshot = icons.ToList();
+        foreach (DesktopIcon icon in icons)
+        {
+            if (!visual.Contains(icon.Position))
+                continue;
+            if (Fences.Any(f => f.Rect.Contains(icon.Position)))
+                continue; // 成员由压紧处理,只推游离
+            Point? spot = FenceEngine.FindFreeSpot(snapshot, Fences, _cell, _screen, icon.Position, _gridOrigin);
+            if (spot is Point target && icon.Position != target)
+            {
+                _icons.SetPosition(icon.Index, target);
+                snapshot[snapshot.FindIndex(s => s.Index == icon.Index)] = icon with { Position = target };
+            }
+        }
     }
 
     private static void OnResizing(FenceChromeWindow chrome, Rect candidate)
@@ -454,8 +499,12 @@ internal static class Program
         Fence fence = chrome.FenceRef;
 
         if (FenceEngine.OverlapsAny(fence, Fences))
+        {
             fence.Rect = chrome.DragStartRect; // 缩放撞上其他栅栏:回弹
+            _tray?.ShowBalloon("栅栏不能与其他栅栏重叠,已回到原大小。");
+        }
 
+        PushAwayLooseIcons(fence.Rect);
         chrome.MoveTo(fence.Rect);
         RenderBackdrop();
         Store.Save(Fences);
@@ -473,6 +522,36 @@ internal static class Program
         string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
         IReadOnlyDictionary<string, IconCategory> map = AutoGroup.ScanDesktopFolders(userDesktop, commonDesktop);
 
+        // 先统计:哪些游离图标将被整理、各多少个(F4:moved==0 时不建栅栏,结果可见)
+        DesktopIcon[] icons = _icons.GetAll();
+        var plan = new List<(DesktopIcon icon, IconCategory category)>();
+        int unmatched = 0;
+        foreach (DesktopIcon icon in icons)
+        {
+            if (Fences.Any(f => f.Rect.Contains(icon.Position)))
+                continue; // 已收纳的不动
+
+            IconCategory? category = AutoGroup.CategoryFor(icon.Label, map);
+            if (category is null)
+            {
+                unmatched++;
+                continue; // 无法识别的标签保持游离
+            }
+
+            plan.Add((icon, category.Value));
+        }
+
+        if (plan.Count == 0)
+        {
+            _tray?.ShowBalloon(unmatched > 0
+                ? $"没有需要整理的游离图标({unmatched} 个无法识别类型,保持原位)。"
+                : "没有需要整理的游离图标。");
+            return;
+        }
+
+        // F18:整理前自动备份当前布局(可回退)
+        SnapshotStore.Save(icons.ToDictionary(i => i.Label, i => i.Position));
+
         // 每类一个栅栏(已有同名则复用),按需新建
         Dictionary<IconCategory, Fence> targets = [];
         foreach ((IconCategory category, string name) in new[]
@@ -486,33 +565,25 @@ internal static class Program
             targets[category] = existing ?? CreateFence(name);
         }
 
-        // 游离图标按类别放进目标栅栏矩形内,交给重排引擎压紧分页
-        DesktopIcon[] icons = _icons.GetAll();
-        int moved = 0;
-        foreach (DesktopIcon icon in icons)
+        // 游离图标按类别放进目标栅栏矩形内,交给重排引擎压紧
+        foreach ((DesktopIcon icon, IconCategory category) in plan)
         {
-            if (Fences.Any(f => f.Rect.Contains(icon.Position)))
-                continue; // 已收纳的不动
-
-            IconCategory? category = AutoGroup.CategoryFor(icon.Label, map);
-            if (category is null)
-                continue; // 无法识别的标签保持游离
-
-            Fence target = targets[category.Value];
+            Fence target = targets[category];
             _icons.SetPosition(icon.Index, new Point(
                 target.Rect.X + Packing.DefaultPadding,
                 target.Rect.Y + Packing.DefaultPadding + Packing.DefaultTitleBarHeight));
-            moved++;
         }
 
-        if (moved > 0)
-        {
-            Store.Save(Fences);
-            RenderBackdrop();
-            RearrangeAll();
-        }
+        Store.Save(Fences);
+        RenderBackdrop();
+        RearrangeAll();
 
-        Console.WriteLine($"[一键整理] 已分类 {moved} 个游离图标(应用/文件夹/文件)");
+        int apps = plan.Count(p => p.category == IconCategory.App);
+        int folders = plan.Count(p => p.category == IconCategory.Folder);
+        int files = plan.Count(p => p.category == IconCategory.File);
+        string report = $"已收纳 {plan.Count} 个图标(应用 {apps} / 文件夹 {folders} / 文件 {files})。整理前布局已自动备份,可在 设置→快照 还原。";
+        _tray?.ShowBalloon(report);
+        Console.WriteLine($"[一键整理] {report} 未识别 {unmatched} 个保持原位");
     }
 
     /// <summary>创建并挂载一个新栅栏;rect 为空时位置自动避开现有栅栏。</summary>
@@ -707,11 +778,11 @@ internal static class Program
         Store.Save(Fences);
     }
 
-    /// <summary>托盘"删除栅栏"子菜单入口:按名称删除第一个匹配的栅栏。</summary>
-    private static void OnDeleteFenceByName(string name)
+    /// <summary>托盘"删除栅栏"子菜单入口:按 Id 删除(重名栅栏不会删错)。</summary>
+    private static void OnDeleteFenceById(Guid id)
     {
-        Fence? fence = Fences.FirstOrDefault(f => f.Name == name);
-        if (fence is not null && Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome))
+        Fence? fence = Fences.FirstOrDefault(f => f.Id == id);
+        if (fence is not null && Chrome.TryGetValue(id, out FenceChromeWindow? chrome))
             OnDelete(chrome);
     }
 
@@ -761,10 +832,18 @@ internal static class Program
     {
         if (_exiting || _iconsHidden)
             return;
+        if (_paused)
+        {
+            _tray?.ShowBalloon("DeskFence 已暂停,请在托盘菜单恢复后再创建栅栏。");
+            return;
+        }
         _creatingFence = true;
         _creatingStart = new Point(x, y);
         _selectionRect = null;
     }
+
+    /// <summary>建栅栏最小尺寸:约 2×2 图标格——普通框选选图标不会误建(评审 F6)。</summary>
+    private const int MinCreateSize = 150;
 
     private static void ProcessDragPreview()
     {
@@ -798,9 +877,9 @@ internal static class Program
         }
 
         Rect rect = NormalizeRect(_creatingStart, new Point(x, y));
-        if (rect.Width < 60 || rect.Height < 60)
+        if (rect.Width < MinCreateSize || rect.Height < MinCreateSize)
         {
-            RenderBackdrop(); // 太小:当作误操作忽略
+            RenderBackdrop(); // 太小:当作框选,不创建(评审 F6)
             return;
         }
 
@@ -816,6 +895,7 @@ internal static class Program
         Store.Save(Fences);
         RearrangeAll(); // 位置制:框内图标立即收纳压紧
         Console.WriteLine($"[拖动建栅栏] 已在 ({rect.X},{rect.Y}) 创建 {rect.Width}x{rect.Height} 的栅栏");
+        _tray?.ShowBalloon("栅栏已创建。右键标题条或点 ⋯ 可重命名/排序/删除。");
         PromptNaming(Fences[^1]);
     }
 
@@ -830,7 +910,15 @@ internal static class Program
 
         _iconsHidden = !_iconsHidden;
         DesktopShell.SetDesktopIconsVisible(_icons.ListViewHandle, !_iconsHidden);
-        Console.WriteLine(_iconsHidden ? "[双击隐藏] 图标已隐藏,再次双击桌面空白恢复" : "[双击隐藏] 图标已恢复");
+        if (_iconsHidden)
+        {
+            _tray?.ShowBalloon("桌面图标已隐藏,再次双击桌面空白恢复。");
+            Console.WriteLine("[双击隐藏] 图标已隐藏,再次双击桌面空白恢复");
+        }
+        else
+        {
+            Console.WriteLine("[双击隐藏] 图标已恢复");
+        }
     }
 
     private static Rect FindNewFenceRect()

@@ -1,3 +1,4 @@
+using System;
 using System.Windows.Forms;
 
 namespace DeskFence.Platform.Windows;
@@ -19,11 +20,11 @@ public sealed class TrayIcon : IDisposable
     public event Action? SettingsRequested;
     public event Action? ExitRequested;
 
-    /// <summary>打开菜单时拉取当前栅栏名列表(用于"删除栅栏"子菜单;返回空则隐藏子菜单)。</summary>
-    public event Func<IReadOnlyList<string>>? DeleteFencesRequested;
+    /// <summary>打开菜单时拉取当前栅栏列表(用于"删除栅栏"子菜单;返回空则隐藏子菜单)。</summary>
+    public event Func<IReadOnlyList<(Guid Id, string Name)>>? DeleteFencesRequested;
 
-    /// <summary>用户在"删除栅栏"子菜单里选中了某个栅栏(按名称)。</summary>
-    public event Action<string>? DeleteFenceRequested;
+    /// <summary>用户在"删除栅栏"子菜单里选中了某个栅栏(按 Id,防重名删错)。</summary>
+    public event Action<Guid>? DeleteFenceRequested;
 
     /// <summary>暂停状态;菜单打开时文本随之切换为"恢复"。</summary>
     public bool Paused { get; set; }
@@ -55,11 +56,11 @@ public sealed class TrayIcon : IDisposable
 
             // 动态填充"删除栅栏"子菜单:当前每个栅栏一项
             deleteMenu.DropDownItems.Clear();
-            IReadOnlyList<string> names = DeleteFencesRequested?.Invoke() ?? [];
-            foreach (string name in names)
+            IReadOnlyList<(Guid Id, string Name)> names = DeleteFencesRequested?.Invoke() ?? [];
+            foreach ((Guid id, string name) in names)
             {
-                string captured = name;
-                _ = deleteMenu.DropDownItems.Add(captured, null, (_, _) => DeleteFenceRequested?.Invoke(captured));
+                var item = new ToolStripMenuItem(name, null, (_, _) => DeleteFenceRequested?.Invoke(id));
+                _ = deleteMenu.DropDownItems.Add(item);
             }
 
             deleteMenu.Visible = names.Count > 0;

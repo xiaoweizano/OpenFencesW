@@ -15,7 +15,8 @@ public sealed class AppSettings
 {
     public AppTheme Theme { get; set; } = AppTheme.System;
 
-    public bool HideIconsOnDoubleClick { get; set; } = true;
+    /// <summary>双击桌面空白隐藏全部图标。默认关闭——惊喜功能放在默认路径上会吓到用户(评审 F5)。</summary>
+    public bool HideIconsOnDoubleClick { get; set; }
 }
 
 /// <summary>应用设置持久化(%APPDATA%\DeskFence\config.json)。</summary>

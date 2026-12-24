@@ -21,8 +21,8 @@ public sealed class FenceChromeWindow : IDisposable
     private const int EdgeHitPx = 7;
     private const int CornerHitPx = 14;
 
-    /// <summary>标题条右上角"⋯"菜单按钮宽度。</summary>
-    private const int MenuButtonPx = 34;
+    /// <summary>标题条右上角"⋯"菜单按钮宽度(右上角缩放让位给它,顶边热带仍可缩放)。</summary>
+    private const int MenuButtonPx = 24;
 
     /// <summary>标题条右侧溢出徽标宽度("+N")。</summary>
     private const int BadgeWidthPx = 44;
@@ -256,30 +256,39 @@ public sealed class FenceChromeWindow : IDisposable
 
         if (y < TitleBarHeight)
         {
-            // "⋯"菜单按钮:显式、可见、可点的入口(右键同样可用)
+            // "⋯"菜单按钮(右上角):编辑/重命名/排序/删除的显式入口
             if (x >= w - MenuButtonPx)
                 return DragMode.MenuButton;
             if (x < CornerHitPx)
                 return DragMode.NW;
-            if (x >= w - CornerHitPx)
-                return DragMode.NE;
             return DragMode.Move; // 标题条主体 = 移动
         }
 
-        bool leftEdge = x < EdgeHitPx;
-        bool rightEdge = x >= w - EdgeHitPx;
-        bool bottomEdge = y >= h - EdgeHitPx;
+        // 顶边热带(标题条正下方):左右端为上角,中段为顶边缩放
+        if (y < TitleBarHeight + EdgeHitPx)
+        {
+            if (x >= w - CornerHitPx)
+                return DragMode.NE;
+            if (x < CornerHitPx)
+                return DragMode.NW;
+            return DragMode.N;
+        }
 
-        if (leftEdge && bottomEdge)
-            return DragMode.SW;
-        if (rightEdge && bottomEdge)
-            return DragMode.SE;
-        if (leftEdge)
-            return DragMode.W;
-        if (rightEdge)
-            return DragMode.E;
-        if (bottomEdge)
+        if (y >= h - CornerHitPx)
+        {
+            if (x < CornerHitPx)
+                return DragMode.SW;
+            if (x >= w - CornerHitPx)
+                return DragMode.SE;
             return DragMode.S;
+        }
+
+        if (y >= h - EdgeHitPx)
+            return DragMode.S;
+        if (x < EdgeHitPx)
+            return DragMode.W;
+        if (x >= w - EdgeHitPx)
+            return DragMode.E;
 
         return DragMode.None;
     }
@@ -345,10 +354,28 @@ public sealed class FenceChromeWindow : IDisposable
                 Renamed?.Invoke(this, newName);
             }
         });
-        _ = menu.Items.Add(
-            _fence.SortMode == FenceSortMode.EntryOrder ? "按名称排序" : "按进入顺序排序",
-            null,
-            (_, _) => SortModeToggled?.Invoke(this));
+        var entryItem = new System.Windows.Forms.ToolStripMenuItem("按加入时间排序")
+        {
+            Checked = _fence.SortMode == FenceSortMode.EntryOrder,
+        };
+        entryItem.Click += (_, _) =>
+        {
+            if (_fence.SortMode != FenceSortMode.EntryOrder)
+                SortModeToggled?.Invoke(this);
+        };
+        _ = menu.Items.Add(entryItem);
+
+        var nameItem = new System.Windows.Forms.ToolStripMenuItem("按名称排序")
+        {
+            Checked = _fence.SortMode == FenceSortMode.Name,
+        };
+        nameItem.Click += (_, _) =>
+        {
+            if (_fence.SortMode != FenceSortMode.Name)
+                SortModeToggled?.Invoke(this);
+        };
+        _ = menu.Items.Add(nameItem);
+
         _ = menu.Items.Add("删除", null, (_, _) => DeleteRequested?.Invoke(this));
 
         NativeMethods.GetCursorPos(out NativeMethods.POINT pos);
@@ -406,12 +433,12 @@ public sealed class FenceChromeWindow : IDisposable
             // (alpha≈3 肉眼不可见),否则"看得到画的东西之外全穿透"导致按钮点不中。
             using (var hot = new SolidBrush(Color.FromArgb(3, 255, 255, 255)))
             {
-                g.FillRectangle(hot, 0, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight);              // 左
-                g.FillRectangle(hot, _width - EdgeHitPx, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight); // 右
-                g.FillRectangle(hot, 0, _height - EdgeHitPx, _width, EdgeHitPx);                           // 下
-                g.FillRectangle(hot, _width - CornerHitPx, 0, CornerHitPx, TitleBarHeight);                // 右上角
-                g.FillRectangle(hot, 0, _height - CornerHitPx, CornerHitPx, CornerHitPx);                  // 左下角
-                g.FillRectangle(hot, _width - CornerHitPx, _height - CornerHitPx, CornerHitPx, CornerHitPx); // 右下角
+                g.FillRectangle(hot, 0, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight - EdgeHitPx);              // 左
+                g.FillRectangle(hot, _width - EdgeHitPx, TitleBarHeight + EdgeHitPx, EdgeHitPx, _height - TitleBarHeight - EdgeHitPx * 2); // 右
+                g.FillRectangle(hot, EdgeHitPx, _height - EdgeHitPx, _width - EdgeHitPx * 2, EdgeHitPx);               // 下
+                g.FillRectangle(hot, EdgeHitPx, TitleBarHeight, _width - EdgeHitPx * 2, EdgeHitPx);                    // 顶(标题条正下方)
+                g.FillRectangle(hot, 0, _height - CornerHitPx, CornerHitPx, CornerHitPx);                              // 左下角
+                g.FillRectangle(hot, _width - CornerHitPx, _height - CornerHitPx, CornerHitPx, CornerHitPx);           // 右下角
             }
 
             // 悬停高亮:鼠标当前所在交互区给出反馈(浅色主题用深色调、深色主题用白色调)
@@ -423,16 +450,16 @@ public sealed class FenceChromeWindow : IDisposable
                         g.FillRectangle(hover, _width - MenuButtonPx, 0, MenuButtonPx, TitleBarHeight);
                         break;
                     case DragMode.N:
-                        g.FillRectangle(hover, 0, _height - EdgeHitPx, _width, EdgeHitPx);
+                        g.FillRectangle(hover, EdgeHitPx, TitleBarHeight, _width - EdgeHitPx * 2, EdgeHitPx);
                         break;
                     case DragMode.S:
-                        g.FillRectangle(hover, 0, _height - EdgeHitPx, _width, EdgeHitPx);
+                        g.FillRectangle(hover, EdgeHitPx, _height - EdgeHitPx, _width - EdgeHitPx * 2, EdgeHitPx);
                         break;
                     case DragMode.E:
-                        g.FillRectangle(hover, _width - EdgeHitPx, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight);
+                        g.FillRectangle(hover, _width - EdgeHitPx, TitleBarHeight + EdgeHitPx, EdgeHitPx, _height - TitleBarHeight - EdgeHitPx * 2);
                         break;
                     case DragMode.W:
-                        g.FillRectangle(hover, 0, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight);
+                        g.FillRectangle(hover, 0, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight - EdgeHitPx * 2);
                         break;
                 }
             }
