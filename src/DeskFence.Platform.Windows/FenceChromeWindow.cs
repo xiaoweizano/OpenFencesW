@@ -49,6 +49,7 @@ public sealed class FenceChromeWindow : IDisposable
 
     public Fence FenceRef => _fence;
     public bool IsDragging => _mode != DragMode.None;
+    public IntPtr WindowHandle => _hwnd;
 
     /// <summary>主题;变更后立即重绘。</summary>
     public AppTheme Theme

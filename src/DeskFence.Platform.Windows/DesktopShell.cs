@@ -29,6 +29,9 @@ public static class DesktopShell
     public static void SetDesktopIconsVisible(IntPtr listView, bool visible) =>
         _ = NativeMethods.ShowWindow(listView, visible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE);
 
+    /// <summary>窗口句柄是否仍有效(自测用:确认删除后窗口真的销毁)。</summary>
+    public static bool IsWindowAlive(IntPtr hwnd) => NativeMethods.IsWindow(hwnd);
+
     /// <summary>找到桌面图标列表(SysListView32)。Explorer 未就绪或正在重启时返回 IntPtr.Zero。</summary>
     public static IntPtr FindDesktopListView()
     {

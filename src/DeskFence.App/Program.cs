@@ -71,6 +71,8 @@ internal static class Program
         _tray.PauseToggled += OnPauseToggled;
         _tray.SettingsRequested += OnSettings;
         _tray.ExitRequested += OnExit;
+        _tray.DeleteFencesRequested += () => Fences.Select(f => f.Name).ToList();
+        _tray.DeleteFenceRequested += OnDeleteFenceByName;
 
         _messageWindow = new MessageWindow();
         _messageWindow.StartTimer(1, 500);
@@ -92,6 +94,12 @@ internal static class Program
         {
             Console.WriteLine("[selftest] 写入探针:1 秒后写一个图标到 (600,600),在 0ms/1s/3s 读回位置");
             _messageWindow.StartTimer(4, 1000);
+        }
+
+        if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "delete")
+        {
+            Console.WriteLine("[selftest] 删除自测:1.2 秒后建栅栏并删除,验证窗口销毁/清单清理/json 清理");
+            _messageWindow.StartTimer(4, 1200);
         }
 
         try
@@ -131,6 +139,20 @@ internal static class Program
         {
             _messageWindow?.StopTimer(4);
             string? mode = Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST");
+
+            if (mode == "delete")
+            {
+                Fence fence = CreateFence("待删栅栏");
+                RenderBackdrop();
+                Store.Save(Fences);
+                FenceChromeWindow chrome = Chrome[fence.Id];
+                IntPtr hwnd = chrome.WindowHandle;
+                int before = Fences.Count;
+                OnDelete(chrome);
+                Console.WriteLine($"[selftest] 建后栅栏数={before};删除后 Chrome={Chrome.Count},Fences={Fences.Count},窗口存活={DesktopShell.IsWindowAlive(hwnd)},json={Store.Load().Count}");
+                OnExit();
+                return;
+            }
 
             if (mode == "write" && _icons is not null)
             {
@@ -604,6 +626,14 @@ internal static class Program
         Fences.Remove(fence);
         RenderBackdrop();
         Store.Save(Fences);
+    }
+
+    /// <summary>托盘"删除栅栏"子菜单入口:按名称删除第一个匹配的栅栏。</summary>
+    private static void OnDeleteFenceByName(string name)
+    {
+        Fence? fence = Fences.FirstOrDefault(f => f.Name == name);
+        if (fence is not null && Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome))
+            OnDelete(chrome);
     }
 
     private static void CreateChrome(Fence fence)

@@ -11,12 +11,19 @@ public sealed class TrayIcon : IDisposable
 {
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
+    private readonly ToolStripMenuItem _deleteMenu;
 
     public event Action? NewFenceRequested;
     public event Action? AutoOrganizeRequested;
     public event Action? PauseToggled;
     public event Action? SettingsRequested;
     public event Action? ExitRequested;
+
+    /// <summary>打开菜单时拉取当前栅栏名列表(用于"删除栅栏"子菜单;返回空则隐藏子菜单)。</summary>
+    public event Func<IReadOnlyList<string>>? DeleteFencesRequested;
+
+    /// <summary>用户在"删除栅栏"子菜单里选中了某个栅栏(按名称)。</summary>
+    public event Action<string>? DeleteFenceRequested;
 
     /// <summary>暂停状态;菜单打开时文本随之切换为"恢复"。</summary>
     public bool Paused { get; set; }
@@ -32,10 +39,27 @@ public sealed class TrayIcon : IDisposable
         _menu = new ContextMenuStrip();
         _ = _menu.Items.Add("新建栅栏", null, (_, _) => NewFenceRequested?.Invoke());
         _ = _menu.Items.Add("一键整理桌面", null, (_, _) => AutoOrganizeRequested?.Invoke());
+        var deleteMenu = new ToolStripMenuItem("删除栅栏");
+        _deleteMenu = deleteMenu;
+        _ = _menu.Items.Add(deleteMenu);
         _ = _menu.Items.Add("暂停", null, (_, _) => PauseToggled?.Invoke());
         _ = _menu.Items.Add("设置", null, (_, _) => SettingsRequested?.Invoke());
         _ = _menu.Items.Add("退出", null, (_, _) => ExitRequested?.Invoke());
-        _menu.Opening += (_, _) => _menu.Items[2].Text = Paused ? "恢复" : "暂停";
+        _menu.Opening += (_, _) =>
+        {
+            _menu.Items[3].Text = Paused ? "恢复" : "暂停";
+
+            // 动态填充"删除栅栏"子菜单:当前每个栅栏一项
+            deleteMenu.DropDownItems.Clear();
+            IReadOnlyList<string> names = DeleteFencesRequested?.Invoke() ?? [];
+            foreach (string name in names)
+            {
+                string captured = name;
+                _ = deleteMenu.DropDownItems.Add(captured, null, (_, _) => DeleteFenceRequested?.Invoke(captured));
+            }
+
+            deleteMenu.Visible = names.Count > 0;
+        };
 
         _notifyIcon = new NotifyIcon
         {
