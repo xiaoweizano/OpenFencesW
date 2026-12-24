@@ -38,4 +38,7 @@ public sealed class Fence
     /// <summary>矩形内成员数(空态引导文案用)。运行态,由排列引擎每轮更新。</summary>
     [JsonIgnore]
     public int MemberCount { get; set; }
+
+    /// <summary>栅栏色调(null=默认夜蓝;Blue/Green/Purple/Orange/Red/Teal)。</summary>
+    public string? Tint { get; set; }
 }

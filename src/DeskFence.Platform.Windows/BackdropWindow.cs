@@ -115,16 +115,24 @@ public sealed class BackdropWindow : IDisposable
         _classRegistered = true;
     }
 
+    private Bitmap? _canvas;
+
     private void Draw()
     {
-        using var bitmap = new Bitmap(_width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        var palette = ThemeHelper.GetPalette(Theme);
-        using (var g = Graphics.FromImage(bitmap))
+        if (_canvas is null || _canvas.Width != _width || _canvas.Height != _height)
         {
+            _canvas?.Dispose();
+            _canvas = new Bitmap(_width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        }
+
+        var palette = ThemeHelper.GetPalette(Theme);
+        using (var g = Graphics.FromImage(_canvas))
+        {
+            g.Clear(Color.FromArgb(0));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             foreach (Fence fence in _fences)
-                DrawOne(g, fence, palette);
+                DrawOne(g, fence, ThemeHelper.GetPalette(Theme, fence.Tint));
 
             // 拖动建栅栏的预览框
             if (_selection is Rect sel && sel.Width > 4 && sel.Height > 4)
@@ -138,6 +146,12 @@ public sealed class BackdropWindow : IDisposable
             }
         }
 
+        Present(_canvas);
+        _ = palette;
+    }
+
+    private void Present(Bitmap bitmap)
+    {
         IntPtr hdcScreen = NativeMethods.GetDC(IntPtr.Zero);
         try
         {

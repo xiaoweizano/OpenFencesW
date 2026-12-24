@@ -69,13 +69,23 @@ public sealed class DesktopIconList : IDisposable
         return cx > 0 && cy > 0 ? new Size(cx, cy) : new Size(76, 94);
     }
 
-    /// <summary>枚举全部桌面图标(序号、标签、当前位置)。</summary>
+    /// <summary>枚举全部桌面图标(序号、标签、当前位置)。低频路径(整理/快照)。</summary>
     public DesktopIcon[] GetAll()
     {
         int count = Count;
         var icons = new DesktopIcon[count];
         for (int i = 0; i < count; i++)
             icons[i] = new DesktopIcon(i, GetLabel(i), GetPosition(i));
+        return icons;
+    }
+
+    /// <summary>只读位置、不读标签(轮询热路径:避免每个图标跨进程读文本)。Label 为空。</summary>
+    public DesktopIcon[] GetPositions()
+    {
+        int count = Count;
+        var icons = new DesktopIcon[count];
+        for (int i = 0; i < count; i++)
+            icons[i] = new DesktopIcon(i, string.Empty, GetPosition(i));
         return icons;
     }
 
@@ -95,7 +105,8 @@ public sealed class DesktopIconList : IDisposable
         return new Point(BitConverter.ToInt32(buffer, 0), BitConverter.ToInt32(buffer, 4));
     }
 
-    private string GetLabel(int index)
+    /// <summary>读取单个图标的标签(按需:名称排序/整理等低频路径)。</summary>
+    public string GetLabel(int index)
     {
         var item = new NativeMethods.LVITEMW
         {

@@ -84,6 +84,7 @@ internal static class Program
         _tray = new TrayIcon();
         _tray.NewFenceRequested += OnNewFence;
         _tray.AutoOrganizeRequested += OnAutoOrganize;
+        _tray.ToggleHideIconsRequested += () => OnDesktopDoubleClicked(0, 0);
         _tray.PauseToggled += OnPauseToggled;
         _tray.SettingsRequested += OnSettings;
         _tray.ExitRequested += OnExit;
@@ -91,7 +92,7 @@ internal static class Program
         _tray.DeleteFenceRequested += OnDeleteFenceById;
 
         _messageWindow = new MessageWindow();
-        _messageWindow.StartTimer(1, 500);
+        _messageWindow.StartTimer(1, 300);
         _messageWindow.TimerTick += OnTimerTick;
         _messageWindow.CustomPosted += OnCustomPosted;
         _messageWindow.HotKeyPressed += OnHotKey;
@@ -384,7 +385,8 @@ internal static class Program
         if (_icons is null || _iconsHidden)
             return;
 
-        DesktopIcon[] icons = _icons.GetAll();
+        // 热路径只读位置;标签仅在名称排序时按需读取(消除每 300ms 的跨进程读文本卡顿)
+        DesktopIcon[] icons = _icons.GetPositions();
         foreach (Fence fence in Fences)
         {
             if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome) && chrome.IsDragging)
@@ -392,11 +394,22 @@ internal static class Program
 
             // 全序 = 在场成员(矩形内)。排序键与列优先布局一致(先 X 后 Y),保证压紧结果下一轮不变(稳态)。
             IEnumerable<DesktopIcon> inside = icons.Where(i => fence.Rect.Contains(i.Position));
-            List<DesktopIcon> members = (fence.SortMode == FenceSortMode.Name
-                    ? inside.OrderBy(i => i.Label, StringComparer.CurrentCulture)
-                        .ThenBy(i => i.Position.X).ThenBy(i => i.Position.Y)
-                    : inside.OrderBy(i => i.Position.X).ThenBy(i => i.Position.Y))
-                .ToList();
+            List<DesktopIcon> members;
+            if (fence.SortMode == FenceSortMode.Name)
+            {
+                members = inside
+                    .Select(i => (icon: i, label: _icons.GetLabel(i.Index)))
+                    .OrderBy(x => x.label, StringComparer.CurrentCulture)
+                    .ThenBy(x => x.icon.Position.X).ThenBy(x => x.icon.Position.Y)
+                    .Select(x => x.icon with { Label = x.label })
+                    .ToList();
+            }
+            else
+            {
+                members = inside
+                    .OrderBy(i => i.Position.X).ThenBy(i => i.Position.Y)
+                    .ToList();
+            }
 
             (_, _, int capacity) = Packing.CapacityOf(fence.Rect, _cell, _gridOrigin);
             fence.TotalPages = Math.Max(1, (members.Count + capacity - 1) / capacity);
@@ -642,11 +655,11 @@ internal static class Program
         PromptNaming(fence);
     }
 
-    /// <summary>新建后进入标题条内联命名(Enter/失焦确认、Esc 保留默认名)。</summary>
+    /// <summary>新建后弹出重命名对话框(定位在栅栏标题条旁,焦点可靠)。</summary>
     private static void PromptNaming(Fence fence)
     {
         if (Chrome.TryGetValue(fence.Id, out FenceChromeWindow? chrome))
-            chrome.BeginInlineEdit();
+            chrome.BeginRename();
     }
 
     private static void OnPauseToggled()
@@ -826,6 +839,11 @@ internal static class Program
         chrome.ResizeCompleted += OnResizeCompleted;
         chrome.Renamed += (_, _) => Store.Save(Fences);
         chrome.SortModeToggled += OnSortModeToggled;
+        chrome.TintChanged += (_, _) =>
+        {
+            Store.Save(Fences);
+            RenderBackdrop();
+        };
         chrome.DeleteRequested += OnDelete;
         Chrome[fence.Id] = chrome;
     }

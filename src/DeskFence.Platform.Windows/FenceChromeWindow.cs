@@ -91,6 +91,22 @@ public sealed class FenceChromeWindow : IDisposable
 
     public event Action<FenceChromeWindow>? DeleteRequested;
 
+    /// <summary>用户通过菜单更改了栅栏色调(null=默认)。</summary>
+    public event Action<FenceChromeWindow, string?>? TintChanged;
+
+    /// <summary>弹出重命名对话框(定位在栅栏标题条下方;焦点可靠)。</summary>
+    public void BeginRename()
+    {
+        string? newName = NamePromptDialog.Show("重命名栅栏", _fence.Name, _theme,
+            new DeskFence.Core.Point(_fence.Rect.X, _fence.Rect.Y + TitleBarHeight + 4));
+        if (!string.IsNullOrWhiteSpace(newName) && newName != _fence.Name)
+        {
+            _fence.Name = newName;
+            Draw();
+            Renamed?.Invoke(this, newName);
+        }
+    }
+
     public FenceChromeWindow(Fence fence, AppTheme theme)
     {
         _fence = fence;
@@ -449,6 +465,15 @@ public sealed class FenceChromeWindow : IDisposable
         }
     }
 
+    private void ChangeTint(string? tint)
+    {
+        if (_fence.Tint == tint)
+            return;
+        _fence.Tint = tint;
+        Draw();
+        TintChanged?.Invoke(this, tint);
+    }
+
     private void CancelEdit() => DestroyEdit();
 
     private void DestroyEdit()
@@ -475,7 +500,7 @@ public sealed class FenceChromeWindow : IDisposable
         // WinForms ContextMenuStrip 自带前台激活处理,且 Show 为非模态弹出——
         // 与 TrayIcon 同理,避免手写 TrackPopupMenu 的"弹出即消失"坑。
         using var menu = new System.Windows.Forms.ContextMenuStrip();
-        _ = menu.Items.Add("重命名", null, (_, _) => BeginInlineEdit());
+        _ = menu.Items.Add("重命名", null, (_, _) => BeginRename());
         var entryItem = new System.Windows.Forms.ToolStripMenuItem("按加入时间排序")
         {
             Checked = _fence.SortMode == FenceSortMode.EntryOrder,
@@ -498,6 +523,27 @@ public sealed class FenceChromeWindow : IDisposable
         };
         _ = menu.Items.Add(nameItem);
 
+        // 栅栏颜色子菜单:默认 + 6 色调(勾选当前)
+        var colorMenu = new System.Windows.Forms.ToolStripMenuItem("栅栏颜色");
+        var defaultColor = new System.Windows.Forms.ToolStripMenuItem("默认")
+        {
+            Checked = _fence.Tint is null,
+        };
+        defaultColor.Click += (_, _) => ChangeTint(null);
+        _ = colorMenu.DropDownItems.Add(defaultColor);
+        foreach ((string key, string label, _) in ThemeHelper.Tints)
+        {
+            var tintItem = new System.Windows.Forms.ToolStripMenuItem(label)
+            {
+                Checked = _fence.Tint == key,
+            };
+            string capturedKey = key;
+            tintItem.Click += (_, _) => ChangeTint(capturedKey);
+            _ = colorMenu.DropDownItems.Add(tintItem);
+        }
+
+        _ = menu.Items.Add(colorMenu);
+
         _ = menu.Items.Add("删除", null, (_, _) => DeleteRequested?.Invoke(this));
 
         NativeMethods.GetCursorPos(out NativeMethods.POINT pos);
@@ -507,7 +553,7 @@ public sealed class FenceChromeWindow : IDisposable
     private void Draw()
     {
         using var bitmap = new Bitmap(_width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        var palette = ThemeHelper.GetPalette(Theme);
+        var palette = ThemeHelper.GetPalette(Theme, _fence.Tint);
         using (var g = Graphics.FromImage(bitmap))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;

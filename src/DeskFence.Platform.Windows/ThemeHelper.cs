@@ -71,7 +71,52 @@ public static class ThemeHelper
         public required Color CardBorder { get; init; }
     }
 
-    public static Palette GetPalette(AppTheme theme)
+    /// <summary>栅栏可选色调(RGB)。null/未知 = 默认夜蓝。</summary>
+    public static readonly (string Key, string Label, Color Color)[] Tints =
+    [
+        ("Blue", "夜蓝", Color.FromArgb(112, 205, 255)),
+        ("Green", "青绿", Color.FromArgb(120, 220, 170)),
+        ("Purple", "紫", Color.FromArgb(190, 150, 255)),
+        ("Orange", "橙", Color.FromArgb(255, 180, 90)),
+        ("Red", "红", Color.FromArgb(255, 120, 120)),
+        ("Teal", "蓝绿", Color.FromArgb(90, 220, 220)),
+    ];
+
+    public static Palette GetPalette(AppTheme theme, string? tint = null)
+    {
+        Palette palette = GetBasePalette(theme);
+        if (tint is null)
+            return palette;
+
+        foreach (var t in Tints)
+        {
+            if (t.Key == tint)
+            {
+                // 色调覆盖强调色系列(边光/页码/把手/hover 高亮)
+                return new Palette
+                {
+                    FenceFill = palette.FenceFill,
+                    FenceBorder = Color.FromArgb(210, t.Color),
+                    InnerHighlight = palette.InnerHighlight,
+                    TitleBarFill = palette.TitleBarFill,
+                    TitleBarBorder = palette.TitleBarBorder,
+                    TitleText = palette.TitleText,
+                    SecondaryText = palette.SecondaryText,
+                    Accent = Color.FromArgb(235, t.Color),
+                    EdgeHandle = Color.FromArgb(150, t.Color),
+                    HoverColor = palette.HoverColor,
+                    EditModeFill = palette.EditModeFill,
+                    WindowBack = palette.WindowBack,
+                    CardBack = palette.CardBack,
+                    CardBorder = palette.CardBorder,
+                };
+            }
+        }
+
+        return palette;
+    }
+
+    private static Palette GetBasePalette(AppTheme theme)
     {
         if (IsLight(theme))
         {

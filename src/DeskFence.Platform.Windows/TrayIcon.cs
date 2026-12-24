@@ -13,9 +13,11 @@ public sealed class TrayIcon : IDisposable
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _deleteMenu;
+    private readonly ToolStripMenuItem _pauseItem;
 
     public event Action? NewFenceRequested;
     public event Action? AutoOrganizeRequested;
+    public event Action? ToggleHideIconsRequested;
     public event Action? PauseToggled;
     public event Action? SettingsRequested;
     public event Action? ExitRequested;
@@ -47,12 +49,15 @@ public sealed class TrayIcon : IDisposable
         var deleteMenu = new ToolStripMenuItem("删除栅栏");
         _deleteMenu = deleteMenu;
         _ = _menu.Items.Add(deleteMenu);
-        _ = _menu.Items.Add("暂停", null, (_, _) => PauseToggled?.Invoke());
+        _ = _menu.Items.Add("隐藏/显示桌面图标", null, (_, _) => ToggleHideIconsRequested?.Invoke());
+        var pauseItem = new ToolStripMenuItem("暂停", null, (_, _) => PauseToggled?.Invoke());
+        _pauseItem = pauseItem;
+        _ = _menu.Items.Add(pauseItem);
         _ = _menu.Items.Add("设置", null, (_, _) => SettingsRequested?.Invoke());
         _ = _menu.Items.Add("退出", null, (_, _) => ExitRequested?.Invoke());
         _menu.Opening += (_, _) =>
         {
-            _menu.Items[3].Text = Paused ? "恢复" : "暂停";
+            _pauseItem.Text = Paused ? "恢复" : "暂停";
 
             // 动态填充"删除栅栏"子菜单:当前每个栅栏一项
             deleteMenu.DropDownItems.Clear();
