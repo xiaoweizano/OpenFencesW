@@ -4,19 +4,33 @@ using System.Runtime.InteropServices;
 namespace DeskFence.Platform.Windows;
 
 /// <summary>
-/// 全局低级鼠标钩子:只提取一件事——双击落在桌面空白处(WH_MOUSE_LL,见"双击隐藏"共识行为)。
-/// 判定标准:命中窗口的根窗口是 Progman / WorkerW;标题栏等自有窗口天然排除。
+/// 全局低级鼠标钩子(WH_MOUSE_LL,不拦截只观察):
+/// ① 双击落在桌面空白处(双击隐藏);② 左键按下/移动/抬起序列(拖动建栅栏)。
+/// 桌面判定:命中窗口的根窗口是 Progman / WorkerW;标题条等自有窗口天然排除。
 /// </summary>
 public sealed class GlobalMouseHook : IDisposable
 {
+    private const uint WM_LBUTTONDOWN = 0x0201;
+    private const uint WM_LBUTTONUP = 0x0202;
     private const uint WM_LBUTTONDBLCLK = 0x0203;
+    private const uint WM_MOUSEMOVE = 0x0200;
 
     private readonly NativeMethods.HOOKPROC _proc; // 实例字段持有,防 GC 回收回调
     private IntPtr _hook;
     private bool _disposed;
+    private bool _leftDownOnDesktop;
 
     /// <summary>双击发生在桌面空白处(屏幕坐标)。</summary>
     public event Action<int, int>? DesktopDoubleClicked;
+
+    /// <summary>左键按下且起点在桌面空白(屏幕坐标)。</summary>
+    public event Action<int, int>? LeftButtonDown;
+
+    /// <summary>左键按下期间移动(仅"按下起点在桌面空白"时转发)。</summary>
+    public event Action<int, int>? LeftButtonMove;
+
+    /// <summary>左键抬起(仅"按下起点在桌面空白"的序列转发,位置可为任意)。</summary>
+    public event Action<int, int>? LeftButtonUp;
 
     public GlobalMouseHook()
     {
@@ -28,11 +42,36 @@ public sealed class GlobalMouseHook : IDisposable
 
     private IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && (uint)wParam == WM_LBUTTONDBLCLK)
+        if (nCode >= 0)
         {
-            var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-            if (IsDesktopPoint(info.pt.X, info.pt.Y))
-                DesktopDoubleClicked?.Invoke(info.pt.X, info.pt.Y);
+            uint msg = (uint)wParam;
+            if (msg is WM_LBUTTONDOWN or WM_LBUTTONUP or WM_LBUTTONDBLCLK or WM_MOUSEMOVE)
+            {
+                var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                switch (msg)
+                {
+                    case WM_LBUTTONDOWN:
+                        _leftDownOnDesktop = IsDesktopPoint(info.pt.X, info.pt.Y);
+                        if (_leftDownOnDesktop)
+                            LeftButtonDown?.Invoke(info.pt.X, info.pt.Y);
+                        break;
+                    case WM_MOUSEMOVE:
+                        if (_leftDownOnDesktop)
+                            LeftButtonMove?.Invoke(info.pt.X, info.pt.Y);
+                        break;
+                    case WM_LBUTTONUP:
+                        if (_leftDownOnDesktop)
+                        {
+                            _leftDownOnDesktop = false;
+                            LeftButtonUp?.Invoke(info.pt.X, info.pt.Y);
+                        }
+                        break;
+                    case WM_LBUTTONDBLCLK:
+                        if (IsDesktopPoint(info.pt.X, info.pt.Y))
+                            DesktopDoubleClicked?.Invoke(info.pt.X, info.pt.Y);
+                        break;
+                }
+            }
         }
 
         return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);

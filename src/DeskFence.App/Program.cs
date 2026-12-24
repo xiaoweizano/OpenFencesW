@@ -30,6 +30,10 @@ internal static class Program
     private static bool _iconsHidden;
     private static List<(int Index, Point Position)>? _savedPositionsBeforeTest;
     private static List<(int Index, Point Position)>? _selftestAfter;
+    private static bool _creatingFence;
+    private static Point _creatingStart;
+    private static Rect? _selectionRect;
+    private static long _lastSelectionRender;
     private static Size _screen;
     private static Size _cell;
     private static Point _gridOrigin;
@@ -112,10 +116,13 @@ internal static class Program
         {
             _mouseHook = new GlobalMouseHook();
             _mouseHook.DesktopDoubleClicked += (x, y) => OnDesktopDoubleClicked(x, y);
+            _mouseHook.LeftButtonDown += (x, y) => OnDesktopLeftDown(x, y);
+            _mouseHook.LeftButtonMove += (x, y) => OnDesktopLeftMove(x, y);
+            _mouseHook.LeftButtonUp += (x, y) => OnDesktopLeftUp(x, y);
         }
         catch (Win32Exception ex)
         {
-            Console.WriteLine($"双击隐藏不可用:{ex.Message}");
+            Console.WriteLine($"鼠标钩子不可用(双击隐藏/拖动建栅栏失效):{ex.Message}");
         }
 
         Console.WriteLine("DeskFence 运行中:托盘菜单可新建栅栏/打开设置;拖动标题栏移动,拖边缘缩放,右键重命名/排序/删除。");
@@ -476,14 +483,14 @@ internal static class Program
         Console.WriteLine($"[一键整理] 已分类 {moved} 个游离图标(应用/文件夹/文件)");
     }
 
-    /// <summary>创建并挂载一个新栅栏,位置自动避开现有栅栏。</summary>
-    private static Fence CreateFence(string name)
+    /// <summary>创建并挂载一个新栅栏;rect 为空时位置自动避开现有栅栏。</summary>
+    private static Fence CreateFence(string name, Rect? rect = null)
     {
         var fence = new Fence
         {
             Id = Guid.NewGuid(),
             Name = name,
-            Rect = FindNewFenceRect(),
+            Rect = rect ?? FindNewFenceRect(),
         };
         Fences.Add(fence);
         CreateChrome(fence);
@@ -683,6 +690,72 @@ internal static class Program
         RearrangeAll();
     }
 
+    /// <summary>拖动建栅栏:桌面空白处按下 → 拖出预览框 → 松手创建(与现有栅栏重叠则拒绝)。</summary>
+    private static void OnDesktopLeftDown(int x, int y)
+    {
+        if (_exiting || _iconsHidden)
+            return;
+        _creatingFence = true;
+        _creatingStart = new Point(x, y);
+        _selectionRect = null;
+    }
+
+    private static void OnDesktopLeftMove(int x, int y)
+    {
+        if (!_creatingFence || _paused || _exiting)
+            return;
+
+        Rect rect = NormalizeRect(_creatingStart, new Point(x, y));
+        if (rect.Width < 40 || rect.Height < 40)
+            return;
+
+        _selectionRect = rect;
+        long now = Environment.TickCount64;
+        if (now - _lastSelectionRender >= 30) // 节流:预览重绘 30ms 一次
+        {
+            _lastSelectionRender = now;
+            RenderBackdrop();
+        }
+    }
+
+    private static void OnDesktopLeftUp(int x, int y)
+    {
+        if (!_creatingFence)
+            return;
+        _creatingFence = false;
+        Rect? selection = _selectionRect;
+        _selectionRect = null;
+
+        if (_paused || _icons is null)
+        {
+            RenderBackdrop();
+            return;
+        }
+
+        Rect rect = NormalizeRect(_creatingStart, new Point(x, y));
+        if (rect.Width < 60 || rect.Height < 60)
+        {
+            RenderBackdrop(); // 太小:当作误操作忽略
+            return;
+        }
+
+        if (Fences.Any(f => f.Rect.Intersects(rect)))
+        {
+            _tray?.ShowBalloon("与现有栅栏重叠,未创建。请拖到空白区域。");
+            RenderBackdrop();
+            return;
+        }
+
+        _ = CreateFence($"栅栏 {Fences.Count + 1}", rect);
+        RenderBackdrop();
+        Store.Save(Fences);
+        RearrangeAll(); // 位置制:框内图标立即收纳压紧
+        Console.WriteLine($"[拖动建栅栏] 已在 ({rect.X},{rect.Y}) 创建 {rect.Width}x{rect.Height} 的栅栏");
+    }
+
+    private static Rect NormalizeRect(Point a, Point b) =>
+        new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+
     /// <summary>双击桌面空白:隐藏桌面图标列表窗口本身(Explorer 不允许图标停在屏幕外,隐藏窗口才是标准手法);再双击恢复。</summary>
     private static void OnDesktopDoubleClicked(int x, int y)
     {
@@ -717,7 +790,7 @@ internal static class Program
     private static void RenderBackdrop()
     {
         if (_backdrop is not null)
-            _backdrop.Render(Fences);
+            _backdrop.Render(Fences, _selectionRect);
     }
 
     /// <summary>

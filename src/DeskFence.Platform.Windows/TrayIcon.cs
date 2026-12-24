@@ -31,6 +31,10 @@ public sealed class TrayIcon : IDisposable
     /// <summary>菜单当前是否可见(自测用)。</summary>
     public bool MenuVisible => _menu.Visible;
 
+    /// <summary>托盘气泡提示(拖动创建被拒等场景)。</summary>
+    public void ShowBalloon(string text) =>
+        _notifyIcon.ShowBalloonTip(3000, "DeskFence", text, System.Windows.Forms.ToolTipIcon.Info);
+
     /// <summary>编程触发菜单弹出(等价于右键的显示路径,自测用)。</summary>
     public void ShowMenuForTest() => _menu.Show(System.Windows.Forms.Cursor.Position);
 

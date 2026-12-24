@@ -44,6 +44,7 @@ public sealed class FenceChromeWindow : IDisposable
 
     private DragMode _mode = DragMode.None;
     private DragMode _hoverZone = DragMode.None;
+    private DragMode _lastHoverZone = DragMode.None;
     private NativeMethods.POINT _dragStartScreen;
     private long _lastFeedbackTicks;
 
@@ -154,6 +155,12 @@ public sealed class FenceChromeWindow : IDisposable
                 UpdateHoverZone();
                 if (_mode != DragMode.None)
                     ContinueInteraction();
+                else if (_hoverZone != _lastHoverZone)
+                {
+                    // 悬停区切换时重绘,给出反馈(按钮高亮/边缘条)
+                    _lastHoverZone = _hoverZone;
+                    Draw();
+                }
                 break;
 
             case NativeMethods.WM_LBUTTONUP when _mode != DragMode.None:
@@ -392,7 +399,42 @@ public sealed class FenceChromeWindow : IDisposable
             {
                 g.DrawString(_fence.Name, titleFont, textBrush, 12, 4);
 
-                // "⋯"菜单按钮(右上角,三圆点):栅栏编辑/重命名/排序/删除的显式入口
+                            // 热区底色:分层窗口按像素 alpha 命中鼠标,交互区必须画非零 alpha 的底
+            // (alpha≈3 肉眼不可见),否则"看得到画的东西之外全穿透"导致按钮点不中。
+            using (var hot = new SolidBrush(Color.FromArgb(3, 255, 255, 255)))
+            {
+                g.FillRectangle(hot, 0, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight);              // 左
+                g.FillRectangle(hot, _width - EdgeHitPx, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight); // 右
+                g.FillRectangle(hot, 0, _height - EdgeHitPx, _width, EdgeHitPx);                           // 下
+                g.FillRectangle(hot, _width - CornerHitPx, 0, CornerHitPx, TitleBarHeight);                // 右上角
+                g.FillRectangle(hot, 0, _height - CornerHitPx, CornerHitPx, CornerHitPx);                  // 左下角
+                g.FillRectangle(hot, _width - CornerHitPx, _height - CornerHitPx, CornerHitPx, CornerHitPx); // 右下角
+            }
+
+            // 悬停高亮:鼠标当前所在交互区给出反馈
+            using (var hover = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
+            {
+                switch (_hoverZone)
+                {
+                    case DragMode.MenuButton:
+                        g.FillRectangle(hover, _width - MenuButtonPx, 0, MenuButtonPx, TitleBarHeight);
+                        break;
+                    case DragMode.N:
+                        g.FillRectangle(hover, 0, _height - EdgeHitPx, _width, EdgeHitPx);
+                        break;
+                    case DragMode.S:
+                        g.FillRectangle(hover, 0, _height - EdgeHitPx, _width, EdgeHitPx);
+                        break;
+                    case DragMode.E:
+                        g.FillRectangle(hover, _width - EdgeHitPx, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight);
+                        break;
+                    case DragMode.W:
+                        g.FillRectangle(hover, 0, TitleBarHeight, EdgeHitPx, _height - TitleBarHeight);
+                        break;
+                }
+            }
+
+            // "⋯"菜单按钮(右上角,三圆点):栅栏编辑/重命名/排序/删除的显式入口
                 int buttonX = _width - MenuButtonPx;
                 using (var dot = new SolidBrush(palette.SecondaryText))
                 {

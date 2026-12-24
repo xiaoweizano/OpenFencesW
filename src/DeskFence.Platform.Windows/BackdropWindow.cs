@@ -67,10 +67,11 @@ public sealed class BackdropWindow : IDisposable
         return new BackdropWindow(hwnd, width, height);
     }
 
-    /// <summary>重绘全部 Fence 背景框。</summary>
-    public void Render(IReadOnlyList<Fence> fences)
+    /// <summary>重绘全部 Fence 背景框;selection 非空时叠加"拖动建栅栏"预览框。</summary>
+    public void Render(IReadOnlyList<Fence> fences, Rect? selection = null)
     {
         _fences = fences;
+        _selection = selection;
         Draw();
     }
 
@@ -82,6 +83,7 @@ public sealed class BackdropWindow : IDisposable
     }
 
     private AppTheme _theme = AppTheme.System;
+    private Rect? _selection;
 
     /// <summary>在调用线程上运行标准消息循环,直到宿主退出。</summary>
     public static void RunMessageLoop()
@@ -123,6 +125,17 @@ public sealed class BackdropWindow : IDisposable
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             foreach (Fence fence in _fences)
                 DrawOne(g, fence, palette);
+
+            // 拖动建栅栏的预览框
+            if (_selection is Rect sel && sel.Width > 4 && sel.Height > 4)
+            {
+                var selRect = new Rectangle(sel.X, sel.Y, sel.Width, sel.Height);
+                using var selPath = CreateRoundedRect(selRect, radius: 14);
+                using var selFill = new SolidBrush(Color.FromArgb(40, palette.Accent));
+                g.FillPath(selFill, selPath);
+                using var selBorder = new Pen(palette.Accent, 2f);
+                g.DrawPath(selBorder, selPath);
+            }
         }
 
         IntPtr hdcScreen = NativeMethods.GetDC(IntPtr.Zero);
