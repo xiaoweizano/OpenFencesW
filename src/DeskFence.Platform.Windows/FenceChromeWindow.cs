@@ -29,7 +29,7 @@ public sealed class FenceChromeWindow : IDisposable
 
     private enum DragMode
     {
-        None, Move, N, S, E, W, NE, SE, SW, NW, MenuButton,
+        None, Move, N, S, E, W, NE, SE, SW, NW, MenuButton, Badge,
     }
 
     /// <summary>拖动/缩放回调节流间隔,避免全屏背景重绘追不上鼠标消息频率。</summary>
@@ -148,6 +148,8 @@ public sealed class FenceChromeWindow : IDisposable
                     ShowMenu();
                     break;
                 }
+                if (hit == DragMode.Badge)
+                    break; // 徽标仅展示,不响应点击
                 BeginInteraction(hit);
                 break;
 
@@ -277,6 +279,9 @@ public sealed class FenceChromeWindow : IDisposable
             // "⋯"菜单按钮(右上角):编辑/重命名/排序/删除的显式入口
             if (x >= w - MenuButtonPx)
                 return DragMode.MenuButton;
+            // 溢出徽标区(+N):仅悬停显示解释,不响应点击
+            if (_fence.OverflowCount > 0 && x >= w - MenuButtonPx - BadgeWidthPx)
+                return DragMode.Badge;
             if (x < CornerHitPx)
                 return DragMode.NW;
             return DragMode.Move; // 标题条主体 = 移动
@@ -581,6 +586,12 @@ public sealed class FenceChromeWindow : IDisposable
                     case DragMode.MenuButton:
                         g.FillRectangle(hover, _width - MenuButtonPx, 0, MenuButtonPx, TitleBarHeight);
                         break;
+                    case DragMode.Badge:
+                        g.FillRectangle(hover, _width - MenuButtonPx - BadgeWidthPx, 0, BadgeWidthPx, TitleBarHeight);
+                        break;
+                    case DragMode.Move:
+                        g.FillRectangle(hover, 0, 0, _width - MenuButtonPx, TitleBarHeight);
+                        break;
                     case DragMode.N:
                         g.FillRectangle(hover, EdgeHitPx, TitleBarHeight, _width - EdgeHitPx * 2, EdgeHitPx);
                         break;
@@ -613,8 +624,30 @@ public sealed class FenceChromeWindow : IDisposable
                 }
             }
 
+            // 悬停提示(评审 F15):解释当前悬停区域的用途(⋯/+N/移动区/缩放区)
+            string? tip = _editHwnd == IntPtr.Zero ? _hoverZone switch
+            {
+                DragMode.MenuButton => "点击打开菜单:重命名 / 排序 / 删除",
+                DragMode.Badge => $"{_fence.OverflowCount} 个图标放不下,已移到栅栏外",
+                DragMode.Move => "按住拖动移动栅栏 · 右键打开菜单",
+                DragMode.N or DragMode.S or DragMode.E or DragMode.W
+                    or DragMode.NW or DragMode.NE or DragMode.SW or DragMode.SE => "拖动调整大小",
+                _ => null,
+            } : null;
+            if (tip is not null)
+            {
+                using var tipFont = new Font("Microsoft YaHei UI", 8.5f);
+                using var tipBrush = new SolidBrush(palette.TitleText);
+                using var tipBg = new SolidBrush(Color.FromArgb(215, palette.WindowBack));
+                var tipSize = g.MeasureString(tip, tipFont);
+                var tipRect = new Rectangle(10, TitleBarHeight + 5, (int)tipSize.Width + 14, (int)tipSize.Height + 6);
+                using var tipPath = CreateRoundedRect(tipRect, 6);
+                g.FillPath(tipBg, tipPath);
+                g.DrawString(tip, tipFont, tipBrush, tipRect.X + 7, tipRect.Y + 3);
+            }
+
             // 空态引导(评审 F8):空栅栏告诉新用户它是干什么的
-            if (_fence.MemberCount == 0 && !_editMode)
+            if (_fence.MemberCount == 0 && !_editMode && tip is null)
             {
                 using var hintFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular);
                 using var hintBrush = new SolidBrush(Color.FromArgb(150, palette.SecondaryText));

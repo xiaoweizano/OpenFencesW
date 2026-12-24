@@ -798,11 +798,15 @@ internal static class Program
     private static void OnDelete(FenceChromeWindow chrome)
     {
         Fence fence = chrome.FenceRef;
+        int members = fence.MemberCount;
         chrome.Dispose();
         Chrome.Remove(fence.Id);
         Fences.Remove(fence);
         RenderBackdrop();
         Store.Save(Fences);
+        _tray?.ShowBalloon(members > 0
+            ? $"栅栏「{fence.Name}」已删除,{members} 个图标保留在原位。"
+            : $"栅栏「{fence.Name}」已删除。");
     }
 
     /// <summary>托盘"删除栅栏"子菜单入口:按 Id 删除(重名栅栏不会删错)。</summary>
