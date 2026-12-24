@@ -19,6 +19,9 @@ public sealed class MessageWindow : IDisposable
     /// <summary>定时器心跳(携带定时器 id)。在创建线程上触发。</summary>
     public event Action<long>? TimerTick;
 
+    /// <summary>自定义消息(WM_APP,携带 id)。在创建线程上触发——钩子等输入回调只应投递消息,重活在这里做。</summary>
+    public event Action<long>? CustomPosted;
+
     public MessageWindow()
     {
         string className = $"DeskFenceMsg-{Guid.NewGuid():N}";
@@ -48,10 +51,16 @@ public sealed class MessageWindow : IDisposable
     public void StopTimer(long id) =>
         _ = NativeMethods.KillTimer(_hwnd, (IntPtr)id);
 
+    /// <summary>向消息窗口投递 WM_APP(id 随 wParam 回来),把钩子回调里的重活转移到主循环。</summary>
+    public void PostCustom(long id) =>
+        _ = NativeMethods.PostMessageW(_hwnd, NativeMethods.WM_APP, (IntPtr)id, IntPtr.Zero);
+
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == NativeMethods.WM_TIMER)
             TimerTick?.Invoke((long)wParam);
+        else if (msg == NativeMethods.WM_APP)
+            CustomPosted?.Invoke((long)wParam);
         else
             MessageReceived?.Invoke(msg, wParam, lParam);
 

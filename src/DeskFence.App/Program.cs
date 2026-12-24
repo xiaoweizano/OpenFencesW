@@ -34,6 +34,17 @@ internal static class Program
     private static Point _creatingStart;
     private static Rect? _selectionRect;
     private static long _lastSelectionRender;
+
+    private enum DragState
+    {
+        Idle,
+        Pressed,
+        Released,
+    }
+
+    private static DragState _dragState = DragState.Idle;
+    private static Point _dragStart;
+    private static Point _dragCurrent;
     private static Size _screen;
     private static Size _cell;
     private static Point _gridOrigin;
@@ -81,6 +92,7 @@ internal static class Program
         _messageWindow = new MessageWindow();
         _messageWindow.StartTimer(1, 500);
         _messageWindow.TimerTick += OnTimerTick;
+        _messageWindow.CustomPosted += OnCustomPosted;
 
         if (Environment.GetEnvironmentVariable("DESKFENCE_SELFTEST") == "menu")
         {
@@ -115,10 +127,30 @@ internal static class Program
         try
         {
             _mouseHook = new GlobalMouseHook();
+            // 钩子回调有超时限制(~300ms),里面只允许"记坐标 + 投递消息",重活(重绘/建栅栏/弹窗)全在主循环
             _mouseHook.DesktopDoubleClicked += (x, y) => OnDesktopDoubleClicked(x, y);
-            _mouseHook.LeftButtonDown += (x, y) => OnDesktopLeftDown(x, y);
-            _mouseHook.LeftButtonMove += (x, y) => OnDesktopLeftMove(x, y);
-            _mouseHook.LeftButtonUp += (x, y) => OnDesktopLeftUp(x, y);
+            _mouseHook.LeftButtonDown += (x, y) =>
+            {
+                _dragState = DragState.Pressed;
+                _dragStart = new Point(x, y);
+                _dragCurrent = _dragStart;
+                _messageWindow?.PostCustom(1);
+            };
+            _mouseHook.LeftButtonMove += (x, y) =>
+            {
+                if (_dragState != DragState.Pressed)
+                    return;
+                _dragCurrent = new Point(x, y);
+                _messageWindow?.PostCustom(1);
+            };
+            _mouseHook.LeftButtonUp += (x, y) =>
+            {
+                if (_dragState != DragState.Pressed)
+                    return;
+                _dragState = DragState.Released;
+                _dragCurrent = new Point(x, y);
+                _messageWindow?.PostCustom(1);
+            };
         }
         catch (Win32Exception ex)
         {
@@ -704,6 +736,26 @@ internal static class Program
         RearrangeAll();
     }
 
+    /// <summary>消费钩子投递的拖动事件(主循环):预览与创建。钩子回调只记坐标,不做任何重活。</summary>
+    private static void OnCustomPosted(long id)
+    {
+        if (id != 1)
+            return;
+
+        switch (_dragState)
+        {
+            case DragState.Pressed:
+                OnDesktopLeftDown(_dragStart.X, _dragStart.Y);
+                ProcessDragPreview();
+                break;
+            case DragState.Released:
+                ProcessDragPreview();
+                OnDesktopLeftUp(_dragCurrent.X, _dragCurrent.Y);
+                _dragState = DragState.Idle;
+                break;
+        }
+    }
+
     /// <summary>拖动建栅栏:桌面空白处按下 → 拖出预览框 → 松手创建(与现有栅栏重叠则拒绝)。</summary>
     private static void OnDesktopLeftDown(int x, int y)
     {
@@ -714,12 +766,12 @@ internal static class Program
         _selectionRect = null;
     }
 
-    private static void OnDesktopLeftMove(int x, int y)
+    private static void ProcessDragPreview()
     {
         if (!_creatingFence || _paused || _exiting)
             return;
 
-        Rect rect = NormalizeRect(_creatingStart, new Point(x, y));
+        Rect rect = NormalizeRect(_creatingStart, _dragCurrent);
         if (rect.Width < 40 || rect.Height < 40)
             return;
 
@@ -737,7 +789,6 @@ internal static class Program
         if (!_creatingFence)
             return;
         _creatingFence = false;
-        Rect? selection = _selectionRect;
         _selectionRect = null;
 
         if (_paused || _icons is null)
