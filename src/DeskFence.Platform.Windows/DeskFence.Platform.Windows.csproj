@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Platforms>x64</Platforms>
     <UseWindowsForms>true</UseWindowsForms>
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- 平台层禁止被 Core 反向依赖;此项目是唯一允许碰 OS API 的地方(见 ADR 0003) -->
   </PropertyGroup>
 

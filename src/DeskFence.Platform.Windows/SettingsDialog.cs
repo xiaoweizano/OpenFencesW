@@ -3,16 +3,18 @@ using DeskFence.Core;
 namespace DeskFence.Platform.Windows;
 
 /// <summary>
-/// 设置窗口(WinForms 深色卡片):主题、开机自启、双击隐藏开关、快照备份/还原。
-/// 材质语言与栅栏一致(墨玻璃的对话框形态)。确认后由调用方读属性应用。
+/// 设置窗口(墨玻璃自绘:无边框 + 圆角卡片 + 自绘分段选择器/开关/圆角按钮)。
+/// 确认后由调用方读属性应用。
 /// </summary>
 public sealed class SettingsDialog : System.Windows.Forms.Form
 {
-    private readonly System.Windows.Forms.RadioButton _systemRadio = new() { Text = "跟随系统", AutoSize = true };
-    private readonly System.Windows.Forms.RadioButton _lightRadio = new() { Text = "浅色", AutoSize = true };
-    private readonly System.Windows.Forms.RadioButton _darkRadio = new() { Text = "深色", AutoSize = true };
-    private readonly System.Windows.Forms.CheckBox _autostartCheck = new() { Text = "开机自启", AutoSize = true };
-    private readonly System.Windows.Forms.CheckBox _hideCheck = new() { Text = "双击桌面空白隐藏全部图标", AutoSize = true };
+    private readonly SegmentedControl _themeSeg = new();
+    private readonly ToggleSwitch _autostartSwitch = new();
+    private readonly ToggleSwitch _hideSwitch = new();
+    private readonly RoundedButton _saveButton;
+    private readonly RoundedButton _restoreButton;
+    private readonly RoundedButton _okButton;
+    private readonly RoundedButton _cancelButton;
 
     /// <summary>用户点了“备份布局”。</summary>
     public event Action? SnapshotSaveRequested;
@@ -20,131 +22,189 @@ public sealed class SettingsDialog : System.Windows.Forms.Form
     /// <summary>用户点了“还原布局”。</summary>
     public event Action? SnapshotRestoreRequested;
 
-    public AppTheme SelectedTheme { get; private set; }
+    public AppTheme SelectedTheme => (AppTheme)_themeSeg.SelectedIndex;
 
-    public bool AutostartEnabled => _autostartCheck.Checked;
+    public bool AutostartEnabled => _autostartSwitch.Checked;
 
-    public bool HideIconsOnDoubleClick => _hideCheck.Checked;
+    public bool HideIconsOnDoubleClick => _hideSwitch.Checked;
 
     public SettingsDialog(AppSettings settings, bool autostart, bool snapshotExists, AppTheme theme)
     {
         var palette = ThemeHelper.GetPalette(theme);
 
-        SelectedTheme = settings.Theme;
         Text = "DeskFence 设置";
-        FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
+        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+        ClientSize = new System.Drawing.Size(404, 484);
         StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-        AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-        Font = new System.Drawing.Font("Microsoft YaHei UI", 9.5f);
-        ClientSize = new System.Drawing.Size(356, 342);
+        ShowInTaskbar = false;
         BackColor = palette.WindowBack;
         ForeColor = palette.TitleText;
+        Font = new System.Drawing.Font("Microsoft YaHei UI", 9.5f);
+        KeyPreview = true;
+        SetStyle(System.Windows.Forms.ControlStyles.OptimizedDoubleBuffer
+                 | System.Windows.Forms.ControlStyles.AllPaintingInWmPaint, true);
 
-        var themeGroup = Section(theme, "主题", new System.Drawing.Point(14, 12), new System.Drawing.Size(328, 86));
-        _systemRadio.Checked = settings.Theme == AppTheme.System;
-        _lightRadio.Checked = settings.Theme == AppTheme.Light;
-        _darkRadio.Checked = settings.Theme == AppTheme.Dark;
-        _systemRadio.Location = new System.Drawing.Point(18, 28);
-        _lightRadio.Location = new System.Drawing.Point(128, 28);
-        _darkRadio.Location = new System.Drawing.Point(210, 28);
-        themeGroup.Controls.AddRange([_systemRadio, _lightRadio, _darkRadio]);
+        // ---- 头部:标题 + 关闭 ----
+        var title = Label(palette, "设置", new System.Drawing.Point(22, 16), 12.5f, bold: true);
+        title.ForeColor = palette.TitleText;
+        var close = new System.Windows.Forms.Label
+        {
+            Text = "✕",
+            Location = new System.Drawing.Point(362, 14),
+            Size = new System.Drawing.Size(28, 28),
+            TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
+            ForeColor = palette.SecondaryText,
+            BackColor = palette.WindowBack,
+            Font = new System.Drawing.Font("Microsoft YaHei UI", 11f),
+            Cursor = System.Windows.Forms.Cursors.Hand,
+        };
+        close.Click += (_, _) => Close();
+        close.MouseEnter += (_, _) => close.ForeColor = palette.TitleText;
+        close.MouseLeave += (_, _) => close.ForeColor = palette.SecondaryText;
 
-        _autostartCheck.Checked = autostart;
-        _autostartCheck.Location = new System.Drawing.Point(18, 108);
+        // ---- 外观卡片 ----
+        CardPanel appearanceCard = Card(palette, "外观", new System.Drawing.Point(16, 54), new System.Drawing.Size(372, 102));
+        _themeSeg.Items = ["跟随系统", "浅色", "深色"];
+        _themeSeg.SelectedIndex = (int)settings.Theme;
+        _themeSeg.Surface = palette.CardBack;
+        _themeSeg.Track = palette.TitleBarFill;
+        _themeSeg.Accent = palette.Accent;
+        _themeSeg.SelectedText = ColorExtensions.InvertAccentText(palette.Accent);
+        _themeSeg.IdleText = palette.SecondaryText;
+        _themeSeg.Location = new System.Drawing.Point(18, 48);
+        _themeSeg.Size = new System.Drawing.Size(336, 38);
+        appearanceCard.Controls.Add(_themeSeg);
 
-        var autostartHint = HintLabel(palette, "开机后自动启动 DeskFence", new System.Drawing.Point(38, 130));
-        _hideCheck.Checked = settings.HideIconsOnDoubleClick;
-        _hideCheck.Location = new System.Drawing.Point(18, 152);
-        var hideHint = HintLabel(palette, "隐藏后可再次双击桌面空白恢复;热键 Ctrl+Alt+H", new System.Drawing.Point(38, 174));
-        var hotkeyHint = HintLabel(palette, "热键:Ctrl+Alt+O 整理游离图标 · 按住 Alt 显示栅栏编辑态", new System.Drawing.Point(18, 280));
+        // ---- 行为卡片 ----
+        CardPanel behaviorCard = Card(palette, "行为", new System.Drawing.Point(16, 166), new System.Drawing.Size(372, 148));
+        behaviorCard.Controls.Add(Label(palette, "开机自启", new System.Drawing.Point(18, 40)));
+        _autostartSwitch.Checked = autostart;
+        StyleSwitch(_autostartSwitch, palette);
+        _autostartSwitch.Location = new System.Drawing.Point(310, 38);
+        behaviorCard.Controls.Add(_autostartSwitch);
+        behaviorCard.Controls.Add(Hint(palette, "开机后自动启动 DeskFence", new System.Drawing.Point(18, 66)));
 
-        var snapshotGroup = Section(theme, snapshotExists ? "快照(已有备份)" : "快照(尚未备份)", new System.Drawing.Point(14, 198), new System.Drawing.Size(328, 60));
-        var saveButton = DialogButton(palette, "备份当前布局", new System.Drawing.Point(20, 24), new System.Drawing.Size(132, 30));
-        var restoreButton = DialogButton(palette, "还原上次备份", new System.Drawing.Point(182, 24), new System.Drawing.Size(132, 30));
-        restoreButton.Enabled = snapshotExists;
-        saveButton.Click += (_, _) => SnapshotSaveRequested?.Invoke();
-        restoreButton.Click += (_, _) => SnapshotRestoreRequested?.Invoke();
-        snapshotGroup.Controls.AddRange([saveButton, restoreButton]);
+        behaviorCard.Controls.Add(Label(palette, "双击桌面空白隐藏图标", new System.Drawing.Point(18, 94)));
+        _hideSwitch.Checked = settings.HideIconsOnDoubleClick;
+        StyleSwitch(_hideSwitch, palette);
+        _hideSwitch.Location = new System.Drawing.Point(310, 92);
+        behaviorCard.Controls.Add(_hideSwitch);
+        behaviorCard.Controls.Add(Hint(palette, "隐藏后可再次双击恢复 · 热键 Ctrl+Alt+H", new System.Drawing.Point(18, 120)));
 
-        var okButton = DialogButton(palette, "确定", new System.Drawing.Point(172, 304), new System.Drawing.Size(82, 30));
-        okButton.DialogResult = System.Windows.Forms.DialogResult.OK;
-        var cancelButton = DialogButton(palette, "取消", new System.Drawing.Point(260, 304), new System.Drawing.Size(82, 30));
-        cancelButton.DialogResult = System.Windows.Forms.DialogResult.Cancel;
+        // ---- 快照卡片 ----
+        CardPanel snapshotCard = Card(palette, snapshotExists ? "快照(已有备份)" : "快照(尚未备份)", new System.Drawing.Point(16, 324), new System.Drawing.Size(372, 106));
+        _saveButton = CardButton(palette, "备份当前布局", new System.Drawing.Point(18, 42), new System.Drawing.Size(156, 34));
+        _restoreButton = CardButton(palette, "还原上次备份", new System.Drawing.Point(190, 42), new System.Drawing.Size(156, 34));
+        _restoreButton.Enabled = snapshotExists;
+        _saveButton.Click += (_, _) => SnapshotSaveRequested?.Invoke();
+        _restoreButton.Click += (_, _) => SnapshotRestoreRequested?.Invoke();
+        snapshotCard.Controls.AddRange([_saveButton, _restoreButton]);
+        snapshotCard.Controls.Add(Hint(palette, "整理前自动备份 · 还原按图标名匹配 · 热键 Ctrl+Alt+O 整理", new System.Drawing.Point(18, 82)));
+
+        // ---- 底部按钮 ----
+        _okButton = PrimaryButton(palette, "确定", new System.Drawing.Point(224, 440), new System.Drawing.Size(84, 34));
+        _okButton.DialogResult = System.Windows.Forms.DialogResult.OK;
+        _cancelButton = CardButton(palette, "取消", new System.Drawing.Point(314, 440), new System.Drawing.Size(74, 34));
+        _cancelButton.DialogResult = System.Windows.Forms.DialogResult.Cancel;
 
         Controls.AddRange(
         [
-            themeGroup, _autostartCheck, autostartHint, _hideCheck, hideHint, snapshotGroup, hotkeyHint, okButton, cancelButton,
+            title, close, appearanceCard, behaviorCard, snapshotCard, _okButton, _cancelButton,
         ]);
-        AcceptButton = okButton;
-        CancelButton = cancelButton;
+        AcceptButton = _okButton;
+        CancelButton = _cancelButton;
     }
 
-    private static System.Windows.Forms.Label HintLabel(ThemeHelper.Palette palette, string text, System.Drawing.Point location) => new()
+    protected override void OnKeyDown(System.Windows.Forms.KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == System.Windows.Forms.Keys.Escape)
+            Close();
+    }
+
+    protected override void OnPaint(System.Windows.Forms.PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        // 无边框窗的外框:1px 细边
+        var palette = ThemeHelper.GetPalette(SelectedTheme);
+        using var pen = new System.Drawing.Pen(palette.CardBorder, 1f);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+    }
+
+    private static System.Windows.Forms.Label Label(ThemeHelper.Palette palette, string text, System.Drawing.Point location, float size = 9.5f, bool bold = false) => new()
     {
         Text = text,
         Location = location,
         AutoSize = true,
+        BackColor = System.Drawing.Color.Transparent,
+        ForeColor = palette.TitleText,
+        Font = new System.Drawing.Font("Microsoft YaHei UI", size, bold ? System.Drawing.FontStyle.Bold : System.Drawing.FontStyle.Regular),
+    };
+
+    private static System.Windows.Forms.Label Hint(ThemeHelper.Palette palette, string text, System.Drawing.Point location) => new()
+    {
+        Text = text,
+        Location = location,
+        AutoSize = true,
+        BackColor = palette.CardBack,
         ForeColor = palette.SecondaryText,
         Font = new System.Drawing.Font("Microsoft YaHei UI", 8f),
     };
 
-    private static System.Windows.Forms.Panel Section(AppTheme theme, string title, System.Drawing.Point location, System.Drawing.Size size)
+    private static CardPanel Card(ThemeHelper.Palette palette, string title, System.Drawing.Point location, System.Drawing.Size size) => new()
     {
-        var palette = ThemeHelper.GetPalette(theme);
-        var panel = new System.Windows.Forms.Panel
-        {
-            Location = location,
-            Size = size,
-            BackColor = palette.WindowBack,
-        };
-        panel.Paint += (_, e) =>
-        {
-            using var border = new System.Drawing.Pen(palette.CardBorder, 1f);
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
-            e.Graphics.DrawRectangle(border, 0, 0, panel.Width - 1, panel.Height - 1);
-        };
+        Title = title,
+        Location = location,
+        Size = size,
+        WindowBack = palette.WindowBack,
+        Fill = palette.CardBack,
+        BorderColor = palette.CardBorder,
+        TitleColor = palette.SecondaryText,
+    };
 
-        var header = new System.Windows.Forms.Label
-        {
-            Text = title,
-            Location = new System.Drawing.Point(14, 4),
-            AutoSize = true,
-            ForeColor = palette.SecondaryText,
-            Font = new System.Drawing.Font("Microsoft YaHei UI", 8f),
-            BackColor = palette.WindowBack,
-        };
-        panel.Controls.Add(header);
-        return panel;
+    private static void StyleSwitch(ToggleSwitch sw, ThemeHelper.Palette palette)
+    {
+        sw.Surface = palette.CardBack;
+        sw.TrackOn = palette.Accent;
+        sw.TrackOff = palette.CardBorder;
     }
 
-    private static System.Windows.Forms.Button DialogButton(ThemeHelper.Palette palette, string text, System.Drawing.Point location, System.Drawing.Size size)
+    private static RoundedButton CardButton(ThemeHelper.Palette palette, string text, System.Drawing.Point location, System.Drawing.Size size)
     {
-        var button = new System.Windows.Forms.Button
+        return new RoundedButton
         {
             Text = text,
             Location = location,
             Size = size,
-            FlatStyle = System.Windows.Forms.FlatStyle.Flat,
-            BackColor = palette.CardBack,
-            ForeColor = palette.TitleText,
+            Surface = palette.CardBack,
+            Face = palette.CardBack,
+            FaceHover = palette.TitleBarFill,
+            Border = palette.CardBorder,
+            Fore = palette.TitleText,
         };
-        button.FlatAppearance.BorderColor = palette.CardBorder;
-        button.FlatAppearance.MouseOverBackColor = palette.TitleBarFill;
-        return button;
     }
 
-    /// <summary>确定时收集主题选择。</summary>
-    protected override void OnFormClosed(System.Windows.Forms.FormClosedEventArgs e)
+    private static RoundedButton PrimaryButton(ThemeHelper.Palette palette, string text, System.Drawing.Point location, System.Drawing.Size size)
     {
-        base.OnFormClosed(e);
-        if (DialogResult == System.Windows.Forms.DialogResult.OK)
+        return new RoundedButton
         {
-            SelectedTheme =
-                _lightRadio.Checked ? AppTheme.Light :
-                _darkRadio.Checked ? AppTheme.Dark :
-                AppTheme.System;
-        }
+            Text = text,
+            Location = location,
+            Size = size,
+            Surface = palette.WindowBack,
+            Face = palette.Accent,
+            FaceHover = palette.Accent,
+            Border = palette.Accent,
+            Fore = System.Drawing.Color.FromArgb(20, 24, 32),
+        };
     }
+}
+
+internal static class ColorExtensions
+{
+    /// <summary>彩色底上的文字色:亮底用深字、暗底用白字。</summary>
+    public static System.Drawing.Color InvertAccentText(System.Drawing.Color accent) =>
+        (accent.R * 299 + accent.G * 587 + accent.B * 114) / 1000 > 150
+            ? System.Drawing.Color.FromArgb(20, 24, 32)
+            : System.Drawing.Color.White;
 }
